@@ -23,13 +23,15 @@ export function authSummary(model: ApiModel): string {
 export function signature(op: PlannedOp): string {
   const args: string[] = [];
   const ps = [...op.pathParams, ...op.queryParams].map((p) => `${p.name}${p.required ? "" : "?"}: ${printTs(p.type)}`);
-  if (op.ep.graphql) args.push(`variables: ${op.body?.typeName ?? "{}"}`);
-  else if (op.ep.rpc) {
+  if (op.ep.graphql) {
+    if (ps.length) args.push(`{ ${ps.join("; ")} }`);
+    args.push(`variables: ${op.body?.typeName ?? "{}"}`);
+  } else if (op.ep.rpc) {
     if (ps.length) args.push(`{ ${ps.join("; ")} }`);
     if (op.body) args.push(`input: ${op.body.typeName}`);
   } else {
     if (ps.length) args.push(`{ ${ps.join("; ")} }`);
-    if (op.body) args.push(`body: ${op.body.typeName}`);
+    if (op.body) args.push(`body${op.body.optional ? "?" : ""}: ${op.body.typeName}`);
   }
   return `${op.ep.name}(${args.join(", ")}): ${op.response.typeName}`;
 }

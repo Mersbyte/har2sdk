@@ -33,7 +33,6 @@ export interface Shape {
 }
 
 const MAX_DISTINCT = 24;
-const MAX_ARRAY_ITEMS = 200;
 
 export function emptyShape(): Shape {
   return { count: 0 };
@@ -59,13 +58,13 @@ export function observe(shape: Shape, value: unknown, opts: ObserveOptions = {})
   } else if (Array.isArray(value)) {
     const a = (shape.array ??= { count: 0, items: emptyShape() });
     a.count++;
-    for (const item of value.slice(0, MAX_ARRAY_ITEMS)) observe(a.items, item, opts);
+    for (const item of value) observe(a.items, item, opts);
   } else if (typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>);
     if (looksLikeIdKeyedMap(entries.map(([k]) => k))) {
       const m = (shape.map ??= { count: 0, values: emptyShape() });
       m.count++;
-      for (const [, v] of entries.slice(0, MAX_ARRAY_ITEMS)) observe(m.values, v, opts);
+      for (const [, v] of entries) observe(m.values, v, opts);
     } else {
       const o = (shape.object ??= { count: 0, props: new Map() });
       o.count++;

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.21
+
+Tests are in `test/edge-cases.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
+
+**False refusals**
+- A capture with a record whose id is 200 (or 201, or the number of recorded requests) was refused (exit 2) since 0.6.19: the guard took the HTTP statuses and request counts har2sdk writes itself for the id. Those fixed places are no longer scanned; the same number anywhere else is still reported.
+
+**Correctness**
+- GraphQL under a templated path (`/shops/48213/graphql`) requested the literal text `/shops/{shopId}/graphql`. The path is now filled in (C2-02).
+- Query parameters of GraphQL, JSON-RPC and tRPC calls were dropped (`/graphql?workspace=main`). They are now `params`, before the variables or input; one that only repeats the operation's name is still left out (C2-04).
+- `/v1/operations/48213:cancel` kept `:cancel` inside `operationId`, so `:cancel` and `:retry` were one method. A known action word after an id is now part of the path: `cancelOperation({ operationId })` (C2-05).
+- Type inference read the first 200 items of a list, so a field that was null in those and a string later was typed `null`. All items are read.
+- The client returned raw text for JSON behind `for (;;);`, which the recorder accepts.
+- `application/x-amz-json-1.0` / `1.1` bodies were sent as `application/json`.
+- A text endpoint also recorded empty is now `string | undefined`; one status recorded as JSON and as plain text is `T | string`, not whichever came first.
+- A GraphQL call that failed without data made the result type `| null`, though the client throws then.
+- A request body recorded in only some calls is now optional.
+- `openapi.json` lists the path and query parameters of GraphQL and RPC operations.
+
 ## 0.6.20
 
 **Mock and `--examples`**

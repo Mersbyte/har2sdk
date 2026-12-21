@@ -51,10 +51,25 @@ export function generateFromModel(model: ApiModel, exchanges: Exchange[], opts: 
   // fake data from the scrubber, which keeps timestamps on purpose ("createdAt"):
   // in a spec with examples, recorded dates are not reported, everything else is.
   const ignore = (name: string) => (name === "openapi.json" && opts.examples ? withDates(boilerplate(), model.taint) : boilerplate());
-  const leaks = Object.entries(files).flatMap(([name, text]) => scanText(text, model.taint, name, ignore(name)));
+  const leaks = Object.entries(files).flatMap(([name, text]) => scanText(withoutOwnNumbers(text), model.taint, name, ignore(name)));
   const warnings = [...plan.warnings];
   if (leaks.length) warnings.push(leakWarning(leaks));
   return { model, plan, exchanges, files, warnings, leaks, paramPatterns: leaks.length ? paramPatterns(plan) : [] };
+}
+
+/**
+ * The text without the numbers har2sdk itself writes in fixed places: request counts and HTTP statuses. A record
+ * whose id is 200 (or the number of recorded requests) isn't leaked by `"200": { "description": "Observed 3×" }`.
+ * The same number anywhere else in the file is still reported.
+ */
+function withoutOwnNumbers(text: string): string {
+  return text
+    .replace(/^ \* \d+ endpoints? reverse-engineered from \d+ recorded requests?\.$/m, "")
+    .replace(/^   \* Seen \d+× \(status [\d, ]*\)\.$/gm, "")
+    .replace(/ — \d+ endpoints observed in \d+ requests\. /, " ")
+    .replace(/^\s*"\d{3}": \{\n(?=\s*"description": "(?:Observed \d+×|GraphQL response|JSON-RPC response)",?$)/gm, "")
+    .replace(/^\s*"description": "Observed \d+×",?$/gm, "")
+    .replace(/"x-har2sdk": \{\s*"observed": \d+\s*\}/g, "");
 }
 
 /** At most this many patterns: the CLI shows five, and each one costs a few scans. */

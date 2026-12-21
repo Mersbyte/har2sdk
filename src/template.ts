@@ -9,9 +9,10 @@
  *     differ.
  */
 import { isDataLike, isIdentity, isIdShaped, isTainted, personWord, type Taint } from "./leak.js";
+import { customMethod } from "./naming.js";
 import { isPlural, safeIdentifier, setOwn, singular } from "./words.js";
 
-/** A parameter may carry a fixed file extension after it: `/products/{productId}.json`. */
+/** A parameter may carry a fixed file extension or custom method after it: `/products/{productId}.json`, `/operations/{operationId}:cancel`. */
 export type Token = { kind: "literal"; value: string } | { kind: "param"; name: string; prefix?: string; suffix?: string };
 
 /** How a token reads in a path template: "users", "{userId}", "{productId}.json", "@{handle}". */
@@ -263,6 +264,17 @@ export function templatePaths(samples: PathSample[], opts: TemplateOptions = {})
         if (classify(stem, i) === null) {
           tokens.push(null);
           suffixes[i] = ext;
+          return;
+        }
+        delete hints[i];
+      }
+      // `/operations/48213:cancel`: an id with a custom method after it. Only an API action word counts as one, so
+      // free text after a colon (a user name) stays inside the parameter.
+      const verb = !forced.has(i) ? customMethod(seg) : undefined;
+      if (verb && !isTainted(opts.taint, verb) && !isIdentity(opts.taint, verb)) {
+        if (classify(seg.slice(0, -verb.length - 1), i) === null) {
+          tokens.push(null);
+          suffixes[i] = ":" + verb;
           return;
         }
         delete hints[i];

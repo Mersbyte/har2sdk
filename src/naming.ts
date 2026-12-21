@@ -31,6 +31,18 @@ const ACTIONS = new Set(
   ).split(" "),
 );
 
+/** Google-style custom method after an id (`/operations/{id}:cancel`): the verb, when it is an API action word. */
+export function customMethod(seg: string): string | undefined {
+  const verb = seg.match(/[^:]:([a-z][A-Za-z]{1,40})$/)?.[1];
+  return verb && ACTIONS.has(words(verb)[0] ?? "") ? verb : undefined;
+}
+
+/** The custom method the endpoint's path ends in, if any. */
+function endVerb(tokens: Endpoint["tokens"]): string | undefined {
+  const t = tokens[tokens.length - 1];
+  return t?.kind === "param" && t.suffix?.startsWith(":") ? t.suffix.slice(1) : undefined;
+}
+
 function singularPhrase(s: string): string {
   const w = words(s);
   if (!w.length) return s;
@@ -45,6 +57,7 @@ function returnsArray(ep: Endpoint): boolean {
 /** True for action endpoints like POST /orders/{id}/cancel or /auth/login. */
 export function isActionEndpoint(ep: Endpoint): boolean {
   if (ep.graphql || ep.rpc) return false;
+  if (endVerb(ep.tokens)) return true;
   const lits = ep.tokens.filter((t) => t.kind === "literal") as { value: string }[];
   const last = lits[lits.length - 1]?.value;
   return !!last && ACTIONS.has(words(last)[0] ?? "");
@@ -75,6 +88,8 @@ export function baseName(ep: Endpoint): string {
     const t = toks[i]!;
     if (t.kind === "literal" && toks[i + 1]?.kind === "param") parents.push(pascal(singularPhrase(t.value)));
   }
+  const verb = endVerb(toks);
+  if (verb) return camel(verb) + parents.join("") + pascal(singularPhrase(last));
   const lastWords = words(last);
   if (lastWords.length && ACTIONS.has(lastWords[0]!)) {
     return camel(last) + parents.join("");
