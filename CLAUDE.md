@@ -9,6 +9,8 @@ har2sdk turns a browser HAR capture into a typed, zero-dependency TypeScript cli
 - `HAR2SDK_FUZZ_SEEDS=1000 npx vitest run test/privacy-fuzz.test.ts`: the long privacy run. Run it after any change to `leak.ts`, `redact.ts`, `template.ts`, `infer.ts`, `types.ts` or `mock.ts`.
 - `node dist/cli.js examples/demo-shop/acme-shop.har -o /tmp/out`: the demo end to end.
 
+While working, run only the tests for the code you changed, and `npm test` once before the commit. The long privacy run stays required for the files listed above. Don't fix unrelated problems you notice: list them at the end.
+
 ## Toolchain
 
 - TypeScript 7 (native). It has no JS API, so `ts.transpileModule` is not available. Vitest imports `.ts` files directly.
