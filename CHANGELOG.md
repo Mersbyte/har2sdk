@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.6.21
+## 0.7.0
+
+**Regenerated clients can need changes:** GraphQL, JSON-RPC and tRPC methods whose calls had query parameters now take `params` first, and a custom method such as `:cancel` is a method of its own.
 
 Tests are in `test/edge-cases.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
 
