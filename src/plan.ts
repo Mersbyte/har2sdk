@@ -31,6 +31,8 @@ export interface PlannedOp {
   body?: {
     kind: "json" | "form" | "multipart" | "text";
     mimeType: string;
+    /** Recorded with and without a body: the argument is optional. */
+    optional?: boolean;
     /** A JSON body's media type when the app didn't send plain `application/json` ("application/vnd.api+json"). */
     contentType?: string;
     type: TypeNode;
@@ -43,7 +45,7 @@ export interface PlannedOp {
     status?: number;
     /** Per-status types when distinct 2xx responses have different shapes. */
     byStatus?: Map<number, TypeNode>;
-    /** A JSON response that was also recorded empty (a 204, or a 200 with no body): the client returns `undefined`. */
+    /** A JSON or text response that was also recorded empty (a 204, or a 200 with no body): the client returns `undefined`. */
     mayBeEmpty?: boolean;
   };
   /** Error bodies (4xx/5xx JSON), if any were recorded: one type, or a union of per-status types. */
@@ -177,7 +179,7 @@ function planOp(ep: Endpoint, model: ApiModel, registry: TypeRegistry, warnings:
     if (rb.kind === "multipart") type = { k: "unknown" };
     else if (rb.kind === "text") type = { k: "string" };
     else type = namedBody(registry, rb.shape, hint, [(resource ?? P) + "Input"], resource);
-    body = { kind: rb.kind, mimeType: rb.mimeType, type, typeName: hint };
+    body = { kind: rb.kind, mimeType: rb.mimeType, type, typeName: hint, ...(rb.optional ? { optional: true } : {}) };
     const ct = rb.kind === "json" && !ep.graphql && !ep.rpc ? jsonMediaType(rb.mimeType) : rb.kind === "text" ? textMediaType(rb.mimeType) : undefined;
     if (ct) body.contentType = ct;
   }
@@ -219,6 +221,10 @@ function planOp(ep: Endpoint, model: ApiModel, registry: TypeRegistry, warnings:
   else if (kind === "binary") type = { k: "unknown" };
   else type = ok.length ? { k: "null" } : { k: "unknown" };
 
+  if (kind === "json" && ok.some((r) => r.kind === "text" || r.alsoText) && type.k !== "string" && type.k !== "unknown") {
+    type = { k: "union", options: [...(type.k === "union" ? type.options : [type]), { k: "string" }] };
+  }
+
   let typeName = P + "Response";
   if (!byStatus && registry.isTaken(typeName) && !(type.k === "ref" && type.name === typeName)) typeName = P + "Result";
 
@@ -250,7 +256,7 @@ function planOp(ep: Endpoint, model: ApiModel, registry: TypeRegistry, warnings:
     queryParams,
     paramsTypeName: pathParams.length || queryParams.length ? P + "Params" : undefined,
     body,
-    response: { type, typeName, kind, status: ok[0]?.status, ...(byStatus ? { byStatus } : {}), ...(kind === "json" && ok.some((r) => r.kind === undefined) ? { mayBeEmpty: true } : {}) },
+    response: { type, typeName, kind, status: ok[0]?.status, ...(byStatus ? { byStatus } : {}), ...((kind === "json" || kind === "text") && ok.some((r) => r.kind === undefined) ? { mayBeEmpty: true } : {}) },
     ...(error ? { error } : {}),
     foreignOrigin,
   };
@@ -350,7 +356,8 @@ const OBJECT_MEMBERS = new Set(Object.getOwnPropertyNames(Object.prototype));
  */
 export function jsonMediaType(mime: string): string | undefined {
   const m = mime.split(";")[0]!.trim().toLowerCase();
-  return /^application\/[a-z0-9][a-z0-9!#$&^_.-]{0,100}\+json$/.test(m) ? m : undefined;
+  // AWS's JSON protocol names its version in the type and answers other types with an error.
+  return /^application\/([a-z0-9][a-z0-9!#$&^_.-]{0,100}\+json|x-amz-json-1\.[01])$/.test(m) ? m : undefined;
 }
 
 /**

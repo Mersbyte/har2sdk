@@ -8,7 +8,7 @@ import { filterExchanges, type DropReason, type FilterOptions } from "./filter.j
 import { isJsonMime, isObject, loadHar, NOT_JSON, parseJson, type Body, type Exchange } from "./har.js";
 import { findFragmentHead, graphqlListItems, graphqlLiftMatches, graphqlTokens, removeHashComments, replaceQuoted, trimLineEnds } from "./linear.js";
 import { emptyShape, observe, observeText, type Shape } from "./infer.js";
-import { assignNames } from "./naming.js";
+import { assignNames, customMethod } from "./naming.js";
 import { collectTaint, isDataLike, isGraphqlDataNumber, isGraphqlIdArg, isIdentity, isIdentityKey, isIdKey, isTainted, scrubberFor, type Taint } from "./leak.js";
 import { isContactName, isDataKey, isEmail, isPersonalName, isSecretValue, isSensitiveHeader, isSensitiveName, redactScalar, REDACTED, Scrubber } from "./redact.js";
 import { isPlural, setOwn, singular, words } from "./words.js";
@@ -38,6 +38,8 @@ export interface BodyInfo {
   mimeType: string;
   shape: Shape;
   count: number;
+  /** Some recorded requests had no body at all. */
+  optional?: boolean;
   /** Requests whose headers announce a body the capture doesn't contain. */
   missing?: number;
 }
@@ -48,6 +50,8 @@ export interface ResponseInfo {
   mimeType?: string;
   shape: Shape;
   count: number;
+  /** A JSON response that was also recorded as plain text (not HTML): the client returns that text as it is. */
+  alsoText?: boolean;
   /** JSON responses whose body was not recorded or didn't parse. */
   incomplete: number;
 }
@@ -900,6 +904,13 @@ function newAccumulator(id: string, ex: Exchange, tokens: Token[], path: string,
 
 const IGNORED_QUERY = new Set(["_", "_t", "cachebuster", "cb", "nocache"]);
 
+/** Query parameters the client writes itself for a GraphQL or RPC call, or that only repeat its name (`?opname=GetCart`). */
+function isProtocolQuery(unit: Unit, name: string, value: string): boolean {
+  if (unit.gql) return value === unit.gql.operationName || (unit.gql.viaGet && ["query", "operationName", "variables", "extensions"].includes(name));
+  if (unit.rpc) return value === unit.rpc.procedure || (unit.rpc.kind === "trpc" && (name === "batch" || name === "input"));
+  return false;
+}
+
 function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, string>, unit: Unit): void {
   a.count++;
   a.samples.push(ex.index);
@@ -929,10 +940,11 @@ function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, stri
     }
     if (unit.rpc.superjson) a.rpc!.superjson = true;
     if (unit.rpc.superjsonMeta) a.rpc!.superjsonMeta = { ...(a.rpc!.superjsonMeta ?? {}), ...unit.rpc.superjsonMeta };
-  } else {
+  }
+  {
     const seen = new Map<string, string[]>();
     for (const [k, v] of ex.query) {
-      if (IGNORED_QUERY.has(k)) continue;
+      if (IGNORED_QUERY.has(k) || isProtocolQuery(unit, k, v)) continue;
       const list = seen.get(k) ?? [];
       list.push(v);
       seen.set(k, list);
@@ -954,7 +966,8 @@ function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, stri
         if (q.examples.size < 3) q.examples.add(sensitive ? REDACTED : EXAMPLE_SCRUBBER.string(v, isContactName(name) || isPersonalName(name)));
       }
     }
-    const rb = unit.requestBody;
+    // A GraphQL or RPC call's body is its variables or input, read above.
+    const rb = unit.gql || unit.rpc ? undefined : unit.requestBody;
     if (rb?.kind === "missing") {
       // The headers say there was a body (a multipart upload the browser left out).
       const kind = rb.mimeType.startsWith("multipart/") ? "multipart" : rb.mimeType.includes("x-www-form-urlencoded") ? "form" : isJsonMime(rb.mimeType) ? "json" : "text";
@@ -988,15 +1001,23 @@ function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, stri
   if (resBody) {
     const incomplete = resBody.kind === "missing" || resBody.kind === "unparsed";
     if (incomplete) r.incomplete++;
-    r.kind ??= incomplete ? "json" : resBody.kind;
-    r.mimeType ??= resBody.mimeType;
+    const kind = incomplete ? "json" : resBody.kind;
+    // The same status as JSON and as something else: JSON decides the type, whichever came first. Plain text is
+    // a second form of the answer; an HTML page (a login or error page) isn't.
+    const plain = (k: Body["kind"] | undefined, mime: string | undefined) => k === "text" && !/html/.test(mime ?? "");
+    if ((kind === "json" && plain(r.kind, r.mimeType)) || (r.kind === "json" && plain(kind, resBody.mimeType))) r.alsoText = true;
+    if (r.kind === undefined || (kind === "json" && r.kind !== "json")) {
+      r.kind = kind;
+      r.mimeType = resBody.mimeType;
+    }
     if (resBody.kind === "json") {
       let value = resBody.value;
       if (unit.gql && isObject(value)) {
         if (value.errors) a.gql!.errorsSeen++;
-        value = value.data ?? null;
+        // Errors and no data: the client throws, so this says nothing about the data's type.
+        value = Array.isArray(value.errors) && value.errors.length && value.data == null ? undefined : (value.data ?? null);
       }
-      observe(r.shape, value);
+      if (value !== undefined) observe(r.shape, value);
     }
   }
 
@@ -1051,6 +1072,7 @@ function observeFields(shape: Shape, fields: [string, string][]): void {
 
 function finish(a: Accumulator): Endpoint {
   const bodies = [...a.bodies.values()].sort((x, y) => y.count - x.count);
+  if (bodies[0] && !a.gql && !a.rpc && bodies.reduce((n, b) => n + b.count, 0) < a.count) bodies[0].optional = true;
   const trailingSlash = a.slashes * 2 > a.count;
   return {
     id: a.id,
@@ -1113,7 +1135,8 @@ function redactUrl(ex: Exchange, paramValues: Set<string>): string {
       try {
         const d = decodeURIComponent(seg);
         // `{productId}.json`: the value is the part before the extension.
-        const ext = d.match(/\.[A-Za-z0-9]{1,5}$/)?.[0] ?? "";
+        const verb = customMethod(d);
+        const ext = verb ? ":" + verb : (d.match(/\.[A-Za-z0-9]{1,5}$/)?.[0] ?? "");
         const r = paramValues.has(d) ? EXAMPLE_SCRUBBER.id(d) : ext && paramValues.has(d.slice(0, -ext.length)) ? EXAMPLE_SCRUBBER.id(d.slice(0, -ext.length)) + ext : d;
         return r === d ? seg : encodeURIComponent(r);
       } catch {

@@ -89,9 +89,8 @@ export function generateOpenApi(plan: Plan, opts: OpenApiOptions = {}): Record<s
   return doc;
 }
 
-function restOperation(op: PlannedOp, opts: OpenApiOptions): Record<string, unknown> {
-  const { ep } = op;
-  const parameters = [
+function parametersOf(op: PlannedOp, opts: OpenApiOptions = {}): Record<string, unknown>[] {
+  return [
     ...op.pathParams.map((p) => ({
       name: p.wire,
       in: "path",
@@ -108,6 +107,23 @@ function restOperation(op: PlannedOp, opts: OpenApiOptions): Record<string, unkn
       ...(opts.examples && q.examples[0] && q.examples[0] !== "<redacted>" ? { example: q.examples[0] } : {}),
     })),
   ];
+}
+
+/** The parameters of operations that share one URL: one a call can go without is optional. */
+function sharedParameters(group: PlannedOp[]): { parameters?: Record<string, unknown>[] } {
+  const lists = group.map((op) => parametersOf(op));
+  const out = new Map<string, Record<string, unknown>>();
+  for (const p of lists.flat()) {
+    const same = lists.map((l) => l.find((x) => x.in === p.in && x.name === p.name));
+    const schemas = [...new Map(same.filter((x) => x !== undefined).map((x) => [JSON.stringify(x.schema), x.schema])).values()];
+    out.set(`${p.in} ${p.name}`, { ...p, required: same.every((x) => x?.required === true), schema: schemas.length === 1 ? schemas[0] : { anyOf: schemas } });
+  }
+  return out.size ? { parameters: [...out.values()] } : {};
+}
+
+function restOperation(op: PlannedOp, opts: OpenApiOptions): Record<string, unknown> {
+  const { ep } = op;
+  const parameters = parametersOf(op, opts);
 
   const operation: Record<string, unknown> = {
     operationId: ep.name,
@@ -122,7 +138,7 @@ function restOperation(op: PlannedOp, opts: OpenApiOptions): Record<string, unkn
     const schema = op.body.kind === "multipart" ? { type: "object" } : toJsonSchema(op.body.type);
     const content: Record<string, unknown> = { schema };
     if (opts.examples && ep.example?.requestBody !== undefined) content.example = ep.example.requestBody;
-    operation.requestBody = { required: true, content: { [mime]: content } };
+    operation.requestBody = { required: !op.body.optional, content: { [mime]: content } };
   }
 
   const responses: Record<string, unknown> = {};
@@ -157,8 +173,10 @@ function trpcOperation(op: PlannedOp): Record<string, unknown> {
     summary: op.ep.description?.split(/(?<=\.)\s/)[0] ?? `tRPC ${r.viaGet ? "query" : "mutation"} ${r.procedure}`,
     ...(op.ep.description ? { description: op.ep.description } : {}),
   };
+  const params = parametersOf(op);
+  if (params.length) operation.parameters = params;
   if (r.viaGet && input) {
-    operation.parameters = [{ name: "input", in: "query", required: false, description: "JSON-encoded input", content: { "application/json": { schema: input } } }];
+    operation.parameters = [...params, { name: "input", in: "query", required: false, description: "JSON-encoded input", content: { "application/json": { schema: input } } }];
   } else if (input) {
     operation.requestBody = { required: true, content: { "application/json": { schema: input } } };
   }
@@ -194,6 +212,7 @@ function jsonRpcOperation(group: PlannedOp[], operationId: string): Record<strin
     tags: ["rpc"],
     summary: `JSON-RPC endpoint (${group.length} method${group.length === 1 ? "" : "s"} observed)`,
     description: group.map((op) => `- \`${op.ep.rpc!.procedure}\` → SDK method \`${op.ep.name}()\``).join("\n"),
+    ...sharedParameters(group),
     requestBody: { required: true, content: { "application/json": { schema: variants.length === 1 ? variants[0] : { oneOf: variants } } } },
     responses: {
       "200": {
@@ -229,6 +248,7 @@ function graphqlOperation(group: PlannedOp[], operationId: string): Record<strin
     tags: ["graphql"],
     summary: `GraphQL endpoint (${group.length} operation${group.length === 1 ? "" : "s"} observed)`,
     description: group.map((op) => `- \`${op.ep.graphql!.operationName}\` (${op.ep.graphql!.operationType}) → SDK method \`${op.ep.name}()\``).join("\n"),
+    ...sharedParameters(group),
     requestBody: { required: true, content: { "application/json": { schema: variants.length === 1 ? variants[0] : { oneOf: variants } } } },
     responses: {
       "200": {

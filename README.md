@@ -68,7 +68,7 @@ Needs Node 20+. Reads standard HAR 1.2: tested with Chrome-style exports and Pla
 |---|---|
 | **Noise vs. API** | Drops images, fonts, scripts, page loads, CORS preflights, failed requests, ~80 analytics/ads/consent hosts and common first-party telemetry (`/g/collect`, `/_vercel/insights`, Sentry tunnels, fire-and-forget POSTs to `…/rum`, `…/beacon`). First-party drops are listed in a warning; `--include-path`, `--exclude-host` and `--exclude-path` adjust it. |
 | **Path parameters** | `/users/42/orders/ord_9f8a` → `/users/{userId}/orders/{orderId}`: numbers, UUIDs, ULIDs, prefixed ids, issue keys (`PROJ-7`), phone numbers, dates. Word-like segments become parameters on evidence from the capture: the response echoes the value as its own id (`/users/alice` → `{ "login": "alice" }`), a list response names its items by it (`/users/{u}/repos` lists `dotfiles` → `/repos/{owner}/{repo}`), or it was recorded as a user or tenant name. A value templated in one path is the same parameter in its child paths (`/repos/{owner}/{repo}/issues`, `…/pulls`), and a sibling of those with a name at that position and a response of the same shape joins them. `/products/featured` (next to `/products/{productId}`), `/users/me` and `/api/v1` vs `/api/v2` stay apart. Also: `{id}.json`, file names, locales (`/en-us/`), tenants (`/orgs/acme/`), dated API versions (`/api/2024-01/`). Wrong guess? `--param "/users/{login}"`. |
-| **Types** | Merges every sample (of a long list, the first 200 items):  optional vs. required, nullable, formats (`date-time`, `uuid`, `email`, `uri`), dictionaries keyed by ids or other data as `Record<string, T>` (one field like `thumb_200` among ordinary property names stays a property). Categorical fields (`status`, `type`, `currency`…) get open enums — `"a" \| "b" \| (string & {})` — autocomplete without breaking on new values. Identical shapes are one type (`type Total = Price`). |
+| **Types** | Merges every sample and every item of a list:  optional vs. required, nullable, formats (`date-time`, `uuid`, `email`, `uri`), dictionaries keyed by ids or other data as `Record<string, T>` (one field like `thumb_200` among ordinary property names stays a property). Categorical fields (`status`, `type`, `currency`…) get open enums — `"a" \| "b" \| (string & {})` — autocomplete without breaking on new values. Identical shapes are one type (`type Total = Price`). |
 | **Responses** | 2xx JSON objects with mostly different keys become a union; a JSON response also recorded empty (a 204) returns `… \| undefined`; recorded error bodies get a type per status and a guard (`if (isGetFileError(err)) err.body`). Bodies the browser didn't record become `unknown` (a multipart upload `FormData`), with a warning — request and response bodies alike. |
 | **GraphQL & RPC** | Every GraphQL operation (named, anonymous, batched, GET, persisted), JSON-RPC 1.0/2.0 method and tRPC procedure is its own typed method. Data-carrying inline values in recorded documents (`user(id: 4815162342)`, `login(username: "…")`) become variables; small numbers and enum values stay. tRPC superjson: JSON values and the `meta` the app sent. |
 | **Auth & headers** | Bearer/`Token` schemes, Basic, API-key headers or query params, session cookies (trackers ignored), CSRF headers. Version/platform headers (`x-app-version: 3.4.1`) become defaults; other custom headers are only listed by name. |
@@ -135,7 +135,7 @@ The engine is deterministic; naming is where a language model helps. What a mode
 **MCP server** (Claude Code, Claude Desktop, Cursor, any MCP client):
 
 ```bash
-claude mcp add har2sdk -- npx -y har2sdk@0.6.20 mcp
+claude mcp add har2sdk -- npx -y har2sdk@0.7.0 mcp
 ```
 
 The version is pinned on purpose: an MCP server started with `npx` runs again every time your editor starts, and an unpinned one would download and run whatever release is newest then, without a review step. Change the version when you choose to update.
@@ -145,12 +145,12 @@ The version is pinned on purpose: an MCP server started with `npx` runs again ev
 ```json
 {
   "mcpServers": {
-    "har2sdk": { "command": "npx", "args": ["-y", "har2sdk@0.6.20", "mcp"] }
+    "har2sdk": { "command": "npx", "args": ["-y", "har2sdk@0.7.0", "mcp"] }
   }
 }
 ```
 
-On Windows, if the server doesn't start, use `"command": "cmd", "args": ["/c", "npx", "-y", "har2sdk@0.6.20", "mcp"]`.
+On Windows, if the server doesn't start, use `"command": "cmd", "args": ["/c", "npx", "-y", "har2sdk@0.7.0", "mcp"]`.
 </details>
 
 Then ask: *"Turn ~/Downloads/capture.har into an SDK with great names."* Claude calls `analyze_har`, `inspect_endpoint` and `generate_sdk`. The server writes to `har2sdk-out` next to the HAR file; `out_dir` must stay inside the HAR's folder, the server's working directory (not `/` or your home folder) or the temp directory. It never writes through a symbolic link (a linked `har2sdk-out` or `har2sdk.annotations.json` is an error).

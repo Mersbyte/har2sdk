@@ -47,7 +47,9 @@ export function createMockServer(model: ApiModel, exchanges: Exchange[], opts: M
     samples: ep.samples.map((i) => byIndex.get(i)).filter((e): e is Exchange => !!e),
     literals: ep.tokens.filter((t) => t.kind === "literal").length,
   }));
-  candidates.sort((a, b) => b.literals - a.literals);
+  // `/operations/{id}:cancel` before `/operations/{id}`: the more fixed text, the better the match.
+  const affixes = (c: Candidate) => c.ep.tokens.filter((t) => t.kind === "param" && (t.prefix || t.suffix)).length;
+  candidates.sort((a, b) => b.literals - a.literals || affixes(b) - affixes(a));
   const redact = opts.raw ? false : (opts.redact ?? true);
   // With --raw the recorded bodies (tokens, people's data) are served as they are: no recorded origin, which may
   // be a third party the app called, may read them from a page. Only localhost pages can (and `allowOrigins`, set in code).

@@ -6,7 +6,7 @@ import type { Plan, PlannedOp, PlannedParam } from "./plan.js";
 import { printTs, printTsInterface, type TypeNode } from "./types.js";
 import { propertyKey } from "./words.js";
 
-export const VERSION = "0.6.20";
+export const VERSION = "0.7.0";
 
 export function generateTypeScript(plan: Plan): string {
   const { model, clientName, ops } = plan;
@@ -256,25 +256,27 @@ function opMethod(op: PlannedOp, plan: Plan): string[] {
   if (ep.graphql) {
     const v = op.body?.typeName ?? "Record<string, unknown>";
     const optional = !op.body || isOptionalObject(op.body.type, plan);
+    if (op.paramsTypeName) args.push(`params: ${op.paramsTypeName}${optionalParams ? " = {}" : ""}`);
     args.push(`variables: ${v}${optional ? " = {}" : ""}`);
   } else if (ep.rpc) {
-    if (op.paramsTypeName) args.push(`params: ${op.paramsTypeName}`);
+    if (op.paramsTypeName) args.push(`params: ${op.paramsTypeName}${optionalParams ? " = {}" : ""}`);
     if (op.body) args.push(`input: ${op.body.typeName}${isOptionalObject(op.body.type, plan) ? " = {}" : ""}`);
   } else {
     if (op.paramsTypeName) args.push(`params: ${op.paramsTypeName}${optionalParams ? " = {}" : ""}`);
-    if (op.body) args.push(`body: ${op.body.typeName}${op.body.type.k === "record" ? " = {}" : ""}`);
+    if (op.body) args.push(`body${op.body.optional ? "?" : ""}: ${op.body.typeName}${op.body.optional ? " | undefined" : op.body.type.k === "record" ? " = {}" : ""}`);
   }
   args.push(`options?: RequestOptions`);
   lines.push(`  async ${ep.name}(${args.join(", ")}): Promise<${ret}> {`);
 
   const origin = op.foreignOrigin ? `this.options.origins?.[${JSON.stringify(op.foreignOrigin)}] ?? ${JSON.stringify(op.foreignOrigin)}` : undefined;
   const opName = JSON.stringify(ep.name);
+  const query = `{ ${op.queryParams.map((q) => `${literalKey(q.wire)}: params${access(q.name)}`).join(", ")} }`;
   if (ep.graphql) {
     const g = ep.graphql;
     const docArg = g.query ? docConst(op) : "undefined";
     const hash = g.persistedHash ? JSON.stringify(g.persistedHash) : "undefined";
     lines.push(
-      `    return this.graphql<${ret}>(${JSON.stringify(ep.path)}, ${g.anonymous ? "undefined" : JSON.stringify(g.operationName)}, ${docArg}, ${hash}, variables, ${g.viaGet ? "true" : "false"}, options, ${origin ?? "undefined"}, ${opName});`,
+      `    return this.graphql<${ret}>(${pathExpr(op)}, ${g.anonymous ? "undefined" : JSON.stringify(g.operationName)}, ${docArg}, ${hash}, variables, ${g.viaGet ? "true" : "false"}, options, ${origin ?? "undefined"}, ${opName}${op.queryParams.length ? `, ${query}` : ""});`,
     );
   } else if (ep.rpc) {
     const r = ep.rpc;
@@ -283,14 +285,14 @@ function opMethod(op: PlannedOp, plan: Plan): string[] {
     const meta = r.superjsonMeta && Object.keys(r.superjsonMeta).length ? literal(r.superjsonMeta) : "undefined";
     lines.push(
       r.kind === "jsonrpc"
-        ? `    return this.jsonRpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${input}, ${tail}${r.version === "1.0" ? ", true" : ""});`
-        : `    return this.trpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${r.viaGet}, ${r.superjson}, ${input}, ${tail}, ${meta});`,
+        ? `    return this.jsonRpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${input}, ${tail}${op.queryParams.length ? `, ${r.version === "1.0"}, ${query}` : r.version === "1.0" ? ", true" : ""});`
+        : `    return this.trpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${r.viaGet}, ${r.superjson}, ${input}, ${tail}, ${meta}${op.queryParams.length ? `, ${query}` : ""});`,
     );
   } else {
     const path = pathExpr(op);
     const init: string[] = [];
     if (op.queryParams.length) {
-      init.push(`query: { ${op.queryParams.map((q) => `${literalKey(q.wire)}: params${access(q.name)}`).join(", ")} }`);
+      init.push(`query: ${query}`);
     }
     if (op.body) {
       init.push(`body`);
@@ -515,9 +517,9 @@ function requestMethod(plan: Plan, ops: readonly PlannedOp[]): string[] {
     `    const text = await res.text();`,
     `    let data: unknown = text === "" ? undefined : text;`,
     `    if (text !== "" && init.responseType !== "text") {`,
-    `      // Same leniency as the recording: BOMs, XSSI guards ()]}') and JSON sent as text/plain.`,
-    `      const cleaned = text.replace(/^\\uFEFF/, "").replace(/^\\s*\\)\\]\\}'[^\\n]*\\n/, "");`,
-    `      if (/[/+]json/i.test(res.headers.get("content-type") ?? "") || /^\\s*[[{]/.test(cleaned)) {`,
+    `      // Same leniency as the recording: BOMs, XSSI guards ()]}' and for(;;);) and JSON sent as text/plain.`,
+    `      const cleaned = text.replace(/^\\uFEFF/, "").replace(/^\\s*\\)\\]\\}'[^\\n]*\\n/, "").replace(/^\\s*for\\s*\\(;;\\);/, "");`,
+    `      if (/[/+-]json/i.test(res.headers.get("content-type") ?? "") || /^\\s*[[{]/.test(cleaned)) {`,
     `        try {`,
     `          data = JSON.parse(cleaned);`,
     `        } catch {`,
@@ -566,11 +568,11 @@ function jsonRpcMethod(): string[] {
   return [
     `  private rpcId = 0;`,
     ``,
-    `  private async jsonRpc<T>(path: string, method: string, params: unknown, options?: RequestOptions, origin?: string, operation?: string, v1 = false): Promise<T> {`,
+    `  private async jsonRpc<T>(path: string, method: string, params: unknown, options?: RequestOptions, origin?: string, operation?: string, v1 = false, query?: Record<string, QueryValue>): Promise<T> {`,
     `    const id = ++this.rpcId;`,
     `    // JSON-RPC 1.0 has no version field and always sends params.`,
     `    const body = v1 ? { method, params: params ?? [], id } : params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };`,
-    `    const res = await this.request<{ result?: T; error?: { code?: number; message?: string; data?: unknown } | null }>("POST", path, { body, origin, options, operation });`,
+    `    const res = await this.request<{ result?: T; error?: { code?: number; message?: string; data?: unknown } | null }>("POST", path, { query, body, origin, options, operation });`,
     `    if (res?.error) throw new RpcError(res.error);`,
     `    return res?.result as T;`,
     `  }`,
@@ -589,6 +591,7 @@ function trpcMethod(): string[] {
     `    origin?: string,`,
     `    operation?: string,`,
     `    meta?: Record<string, unknown>,`,
+    `    query?: Record<string, QueryValue>,`,
     `  ): Promise<T> {`,
     `    let payload: unknown = input;`,
     `    if (superjson && input !== undefined) {`,
@@ -598,8 +601,8 @@ function trpcMethod(): string[] {
     `    }`,
     `    const url = path.replace(/\\/+$/, "") + "/" + procedure;`,
     `    const res = viaGet`,
-    `      ? await this.request<{ result?: { data?: unknown } }>("GET", url, { query: { input: payload === undefined ? undefined : JSON.stringify(payload) }, origin, options, operation })`,
-    `      : await this.request<{ result?: { data?: unknown } }>("POST", url, { body: payload, origin, options, operation });`,
+    `      ? await this.request<{ result?: { data?: unknown } }>("GET", url, { query: { ...query, input: payload === undefined ? undefined : JSON.stringify(payload) }, origin, options, operation })`,
+    `      : await this.request<{ result?: { data?: unknown } }>("POST", url, { query, body: payload, origin, options, operation });`,
     `    const data = res?.result?.data;`,
     `    return (superjson && data !== null && typeof data === "object" && "json" in data ? (data as { json: unknown }).json : data) as T;`,
     `  }`,
@@ -618,16 +621,18 @@ function graphqlMethod(): string[] {
     `    options?: RequestOptions,`,
     `    origin?: string,`,
     `    operation?: string,`,
+    `    search?: Record<string, QueryValue>,`,
     `  ): Promise<T> {`,
     `    const extensions = persistedHash ? { persistedQuery: { version: 1, sha256Hash: persistedHash } } : undefined;`,
     `    const res = viaGet`,
     `      ? await this.request<{ data?: T; errors?: GraphQLError["errors"] }>("GET", path, {`,
-    `          query: { operationName, query, variables: JSON.stringify(variables ?? {}), extensions: extensions && JSON.stringify(extensions) },`,
+    `          query: { ...search, operationName, query, variables: JSON.stringify(variables ?? {}), extensions: extensions && JSON.stringify(extensions) },`,
     `          origin,`,
     `          options,`,
     `          operation,`,
     `        })`,
     `      : await this.request<{ data?: T; errors?: GraphQLError["errors"] }>("POST", path, {`,
+    `          query: search,`,
     `          body: { operationName, query, variables, extensions },`,
     `          origin,`,
     `          options,`,
