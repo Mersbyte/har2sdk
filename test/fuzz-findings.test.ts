@@ -88,3 +88,17 @@ describe("RT-10 an API key in the query", () => {
     expect(required(r, "/api/tiles")).toEqual(["api_key", "page"]);
   });
 });
+
+describe("RT-06 constant headers next to calls to other origins", () => {
+  it("are sent to the API, and never to the other origin", async () => {
+    const headers = { "x-app-version": "2.14.0" };
+    const vendor = Array.from({ length: 8 }, (_, i) => entry({ url: `https://rates.vendor.example/v1/rates?page=${i}`, resBody: { rate: 1.5 } }));
+    const own = ["items", "orders", "carts"].map((p) => entry({ url: `${B}/api/${p}`, reqHeaders: { ...headers, authorization: "Bearer kT9xQ2mV7bLp4RzW8sNd" }, resBody: [] }));
+    const { client, sent } = await load(gen([...own, ...vendor]));
+    await client.listItems();
+    expect(sent[0]!.headers.get("x-app-version")).toBe("2.14.0");
+    await client.listRates({ page: 1 });
+    expect(sent[1]!.url).toContain("vendor.example");
+    expect(sent[1]!.headers.has("x-app-version")).toBe(false);
+  });
+});

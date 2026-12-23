@@ -8,6 +8,7 @@ Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `tes
 - JSON-RPC notifications were sent with an `id`, so the server took them for calls. A method only ever recorded without an `id` is now sent without one. (RT-04)
 - An app that serves many GraphQL or RPC operations at one URL could get another origin as `baseUrl`, since the URL counted as one endpoint. Each operation counts now, as each is a method. (RT-07)
 - An API key in the query (`?api_key=…`) was a required parameter of every method, although the `apiKey` option sends it. It is optional now, except on another origin that uses a key of its own. (RT-10)
+- Constant headers of the API (`x-app-version`) were not sent when the page also called other origins often: those calls counted against them. Only calls to `baseUrl` count now. (RT-06)
 
 ## 0.7.0
 

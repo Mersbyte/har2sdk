@@ -38,11 +38,6 @@ export const KNOWN: KnownBug[] = [
     match: (m) => m.kind === "request content-type" && JSON_AS_TEXT.test(m.detail),
   },
   {
-    id: "RT-06",
-    title: "calls to other origins hide the API's constant headers, which are then not sent",
-    match: (m, r) => r.multiOrigin && /^request header x-(app-version|client-name|requested-with)$/.test(m.kind) && m.detail.endsWith("sent nothing"),
-  },
-  {
     id: "RT-08",
     title: "a capture is refused because `username` or `password`, the client's own words, are also recorded values",
     match: (m) => m.kind === "refused without recorded data in the output" && m.detail.split("; ").every((p) => /: [up]… \(value, 8 chars\)$/.test(p)),

@@ -335,7 +335,7 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
     for (const ep of endpoints) if (own.has(ep.origin)) for (const q of ep.queryParams) if (q.wireName === keyParam) q.required = false;
   }
 
-  const defaultHeaders = detectDefaultHeaders(kept, primaryOrigin, taint);
+  const defaultHeaders = detectDefaultHeaders(kept.filter((ex) => ex.origin === primaryOrigin), primaryOrigin, taint);
   return {
     source: opts.source,
     primaryOrigin,
