@@ -954,15 +954,18 @@ describe("FG-03 mock --bind keeps the Host check: a rebound name gets 403", () =
   const start = async (args: string[]) => {
     const dir = tmp();
     writeFileSync(join(dir, "cap.har"), har([entry({ url: "https://api.b.test/api/me", resBody: { id: "u_1", plan: "pro" } })]));
-    const port = 41_000 + Math.floor(Math.random() * 9000);
-    const child = spawn(process.execPath, [CLI, "mock", join(dir, "cap.har"), "--port", String(port), ...args], { env: { ...process.env, NO_COLOR: "1" } });
+    // --port 0: the system picks a free port and the CLI prints it. A random port can be taken, or reserved on Windows.
+    const child = spawn(process.execPath, [CLI, "mock", join(dir, "cap.har"), "--port", "0", ...args], { env: { ...process.env, NO_COLOR: "1" } });
     let out = "";
-    await new Promise<void>((resolve, reject) => {
+    let errors = "";
+    child.stderr.on("data", (d) => void (errors += d));
+    const port = await new Promise<number>((resolve, reject) => {
       child.stdout.on("data", (d) => {
         out += d;
-        if (out.includes("har2sdk mock")) resolve();
+        const printed = /http:\/\/localhost:(\d+)\s/.exec(out)?.[1];
+        if (printed) resolve(Number(printed));
       });
-      child.on("exit", () => reject(new Error(out)));
+      child.on("exit", () => reject(new Error(out + errors)));
     });
     const get = (host: string) =>
       new Promise<number>((resolve) => {
