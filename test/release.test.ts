@@ -12,7 +12,7 @@ describe("release", () => {
   });
   // Changes merged before the next version is chosen are under "Unreleased"; the version still has to be the next heading.
   it("CHANGELOG.md starts with that version, after unreleased changes", () => {
-    expect(readFileSync(join(ROOT, "CHANGELOG.md"), "utf8")).toMatch(new RegExp(`^# Changelog\\r?\\n\\r?\\n(?:## Unreleased\\r?\\n(?:(?!## ).*\\r?\\n)*)?## ${pkg.version.replace(/\./g, "\\.")}\\b`));
+    expect(readFileSync(join(ROOT, "CHANGELOG.md"), "utf8")).toMatch(new RegExp(`^# Changelog\\r?\\n\\r?\\n(?:## Unreleased\\r?\\n(?:(?!## ).*\\r?\\n)*)?## ${pkg.version.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}\\b`));
   });
   it("the README links only to files that exist", async () => {
     const { existsSync } = await import("node:fs");
