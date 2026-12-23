@@ -53,11 +53,6 @@ export const KNOWN: KnownBug[] = [
     match: (m) => m.kind === "no method for a recorded call" && /^GET .*, answer \d+ (?!application\/json)/.test(m.detail),
   },
   {
-    id: "RT-10",
-    title: "an API key in the query is a required parameter of every method, next to the `apiKey` option",
-    match: (m) => m.kind === "types of arguments" && /'(access_token|api_?key)' is missing|(access_token|api_?key): string/.test(m.detail),
-  },
-  {
     id: "RT-11",
     title: "`:cancel` after some ids becomes part of the parameter and is sent as `%3Acancel`",
     match: (m) => m.kind === "request path" && /%3A/i.test(sides(m)[1]) && !/%3A/i.test(sides(m)[0]),

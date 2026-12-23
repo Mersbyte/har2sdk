@@ -7,6 +7,7 @@ Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `tes
 - `basicAuth` with a character outside Latin-1 (`şifre`) threw `InvalidCharacterError` before any request. The pair is now encoded as UTF-8 (RFC 7617). (RT-05)
 - JSON-RPC notifications were sent with an `id`, so the server took them for calls. A method only ever recorded without an `id` is now sent without one. (RT-04)
 - An app that serves many GraphQL or RPC operations at one URL could get another origin as `baseUrl`, since the URL counted as one endpoint. Each operation counts now, as each is a method. (RT-07)
+- An API key in the query (`?api_key=…`) was a required parameter of every method, although the `apiKey` option sends it. It is optional now, except on another origin that uses a key of its own. (RT-10)
 
 ## 0.7.0
 

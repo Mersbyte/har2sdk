@@ -70,3 +70,21 @@ describe("RT-07 baseUrl of an app that uses GraphQL or RPC", () => {
     expect(gen([...files, ...poll]).model.primaryOrigin).toBe("https://files.acme.test");
   });
 });
+
+describe("RT-10 an API key in the query", () => {
+  const key = "kT9xQ2mV7bLp4RzW8sNdaa77";
+  const calls = (origin: string, p: string, k = key) => [1, 2, 3].map((page) => entry({ url: `${origin}/api/${p}?page=${page}&api_key=${k}`, resBody: [] }));
+  const required = (r: ReturnType<typeof gen>, path: string) => r.plan.ops.find((o) => o.ep.path === path)!.queryParams.filter((q) => q.required).map((q) => q.wire);
+  it("comes from the apiKey option: no method requires it", async () => {
+    const r = gen([...calls(B, "items"), ...calls(B, "orders")]);
+    expect(required(r, "/api/items")).toEqual(["page"]);
+    const { client, sent } = await load(r, { apiKey: "mine" });
+    await client.listItems({ page: 2 });
+    expect(new URL(sent[0]!.url).searchParams.getAll("api_key")).toEqual(["mine"]);
+  });
+  it("another origin's own key stays required: the option isn't sent there", () => {
+    const r = gen([...calls(B, "items"), ...calls(B, "orders"), ...calls("https://maps.vendor.example", "tiles", "Zq8WmR3tYv6HcJ2nXs5Pbb44")]);
+    expect(required(r, "/api/items")).toEqual(["page"]);
+    expect(required(r, "/api/tiles")).toEqual(["api_key", "page"]);
+  });
+});

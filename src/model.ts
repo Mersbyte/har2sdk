@@ -321,6 +321,20 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
   endpoints.sort((a, b) => a.path.localeCompare(b.path) || methodOrder(a.method) - methodOrder(b.method) || a.id.localeCompare(b.id));
   assignNames(endpoints);
 
+  // Only the primary origin's requests: the client authenticates there, and another origin's scheme or key
+  // header (a search vendor's `Token …`, a maps key) would make every call to the API fail.
+  const auth = detectAuth(kept.filter((ex) => ex.origin === primaryOrigin), taint);
+  // The client's `apiKey` option fills this parameter in, so no call has to pass it: on the primary origin, and on an
+  // origin that was sent the very same key (one of the app's own, which the user lists in `trustedOrigins`).
+  const [keyParam] = auth.apiKeyQuery;
+  if (keyParam !== undefined) {
+    const keyOf = (ex: Exchange) => ex.query.find(([k]) => k === keyParam)?.[1];
+    const keys = new Set(kept.filter((ex) => ex.origin === primaryOrigin).map(keyOf));
+    keys.delete(undefined);
+    const own = new Set(kept.filter((ex) => keys.has(keyOf(ex))).map((ex) => ex.origin));
+    for (const ep of endpoints) if (own.has(ep.origin)) for (const q of ep.queryParams) if (q.wireName === keyParam) q.required = false;
+  }
+
   const defaultHeaders = detectDefaultHeaders(kept, primaryOrigin, taint);
   return {
     source: opts.source,
@@ -328,9 +342,7 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
     ...(primaryOriginWarning ? { primaryOriginWarning } : {}),
     origins,
     stats: { entries: all.length, kept: kept.length, dropped },
-    // Only the primary origin's requests: the client authenticates there, and another origin's scheme or key
-    // header (a search vendor's `Token …`, a maps key) would make every call to the API fail.
-    auth: detectAuth(kept.filter((ex) => ex.origin === primaryOrigin), taint),
+    auth,
     defaultHeaders,
     otherHeaders: detectOtherHeaders(kept, defaultHeaders, taint),
     endpoints,
