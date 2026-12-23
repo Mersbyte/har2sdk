@@ -5,6 +5,7 @@
  * engine (examples in OpenAPI, text handed to an LLM, the chat prompt) goes
  * through these functions first.
  */
+import { compoundDataKeys, isCompoundKey, mapDataParts, valueForm } from "./keys.js";
 import { replaceEmails, stripUrlQueries, withoutQueryOrHash } from "./linear.js";
 import { setOwn, words } from "./words.js";
 
@@ -420,6 +421,8 @@ export class Scrubber {
   private keptHost: ((host: string) => boolean) | undefined;
   private label: ((s: string) => boolean) | undefined;
   private value: ((s: string) => boolean) | undefined;
+  private word: ((w: string) => boolean) | undefined;
+  private dictionaryKey: ((k: string) => boolean) | undefined;
 
   /**
    * @param opts.recorded tells whether a string was recorded as data anywhere
@@ -428,9 +431,12 @@ export class Scrubber {
    * @param opts.alias tells whether a slug is the identifier form of a recorded value ("oguz-kilic" for "Oguz Kilic").
    * @param opts.keptHost tells whether a host is one the capture talked to (kept in URLs).
    * @param opts.label tells whether a string is recorded only as the name of a thing (not a dictionary key).
+   * @param opts.value tells whether a string is a recorded secret.
+   * @param opts.word tells whether a word is part of the capture's property names (keys.ts).
+   * @param opts.dictionaryKey tells whether a compound key belongs to one of the capture's dictionaries (keys.ts).
    */
   constructor(
-    opts: { seed?: number; recorded?: (s: string) => boolean; identity?: (s: string) => boolean; alias?: (s: string) => boolean; keptHost?: (host: string) => boolean; label?: (s: string) => boolean; value?: (s: string) => boolean } = {},
+    opts: { seed?: number; recorded?: (s: string) => boolean; identity?: (s: string) => boolean; alias?: (s: string) => boolean; keptHost?: (host: string) => boolean; label?: (s: string) => boolean; value?: (s: string) => boolean; word?: (w: string) => boolean; dictionaryKey?: (k: string) => boolean } = {},
   ) {
     // A random salt per scrubber: fakes can't be reversed by hashing guesses.
     this.salt = new Uint8Array(new ArrayBuffer(16));
@@ -442,6 +448,8 @@ export class Scrubber {
     this.keptHost = opts.keptHost;
     this.label = opts.label;
     this.value = opts.value;
+    this.word = opts.word;
+    this.dictionaryKey = opts.dictionaryKey;
   }
 
   /** Recorded as data, used as a user/tenant name, or the slug form of a recorded name. */
@@ -461,7 +469,7 @@ export class Scrubber {
         const raw = seg.replace(/\\(.)/g, "$1");
         const data = isEmail(raw) || isDataKey(raw) || this.identity?.(raw) || this.alias?.(raw) || this.value?.(raw) || (this.recorded?.(raw) && !this.label?.(raw));
         // The same renaming as the payload's keys: a whole data key is faked, a compound one in its parts.
-        const renamed = data ? (isEmail(raw) ? this.fakeEmail(raw) : this.fake(raw)) : this.compoundKey(raw);
+        const renamed = data ? (isEmail(raw) ? this.fakeEmail(raw) : this.fake(raw)) : this.dictionaryKey?.(raw) ? this.joinedKey(raw) : this.compoundKey(raw);
         return renamed === raw ? seg : renamed.replace(/[\\.]/g, "\\$&");
       })
       .join(".");
@@ -518,7 +526,9 @@ export class Scrubber {
       dataKeysOf(keys, (k) => structured.has(k)).length > 0 ||
       entries.some(([k]) => isEmail(k) || this.identity?.(k) || this.alias?.(k) || this.value?.(k) || (isDataKey(k) && !!this.recorded?.(k))) ||
       (entries.length >= 2 && entries.every(([k, v]) => this.recorded?.(k) && !this.label?.(k) && sig(v) === sig(entries[0]![1])));
-    for (const [k, v] of entries) setOwn(out, dict ? (isEmail(k) ? this.fakeEmail(k) : this.fake(k)) : this.compoundKey(k), this.json(v, k, depth + 1, personal && isObject(v), record));
+    // A dictionary by its compound keys (`okilic#EUW`, `user:zkaya`): their parts that name things stay.
+    const joined = !dict && keys.some(isCompoundKey) && (keys.some((k) => this.dictionaryKey?.(k)) || compoundDataKeys(entries.map(([k, v]) => [k, valueForm(v)] as const), this.word).length > 0);
+    for (const [k, v] of entries) setOwn(out, dict ? (isEmail(k) ? this.fakeEmail(k) : this.fake(k)) : joined ? this.joinedKey(k) : this.compoundKey(k), this.json(v, k, depth + 1, personal && isObject(v), record));
     return out;
   }
 
@@ -546,6 +556,15 @@ export class Scrubber {
     }
     out = parts.join("");
     return out;
+  }
+
+  /** A key of a dictionary with compound keys: the identities in it and every part that doesn't name a thing are faked. */
+  private joinedKey(k: string): string {
+    const kept = new Set<string>();
+    const named = this.compoundKey(k);
+    // What compoundKey just made up is no word either, but needs no second fake.
+    if (named !== k) for (const p of named.split(/[^\p{L}\p{M}\p{Nd}_\-\s'’]+/u)) if (!k.includes(p)) kept.add(p);
+    return mapDataParts(named, (p) => (kept.has(p) ? p : this.fake(p)), this.word);
   }
 
   /**

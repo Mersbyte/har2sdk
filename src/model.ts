@@ -11,6 +11,7 @@ import { emptyShape, observe, observeText, type Shape } from "./infer.js";
 import { assignNames, customMethod } from "./naming.js";
 import { collectTaint, isDataLike, isGraphqlDataNumber, isGraphqlIdArg, isIdentity, isIdentityKey, isIdKey, isTainted, scrubberFor, type Taint } from "./leak.js";
 import { isContactName, isDataKey, isEmail, isPersonalName, isSecretValue, isSensitiveHeader, isSensitiveName, redactScalar, REDACTED, Scrubber } from "./redact.js";
+import { isCompoundKey, namesThings } from "./keys.js";
 import { isPlural, setOwn, singular, words } from "./words.js";
 import { splitPath, templatePaths, tokenText, type PathSample, type Token } from "./template.js";
 
@@ -417,9 +418,15 @@ function jsonRpcUnits(ex: Exchange): Unit[] | undefined {
  * superjson `meta.values` ({ "since": ["Date"] }) without the entries whose path
  * runs through a dictionary keyed by data ("seen.ord-77314"): those keys are
  * recorded values, and a path into them won't match the next call anyway.
+ * @param written the paths of a request are written into client.ts, so a compound key counts as data unless all its
+ *   words name things (keys.ts): `{"okilic#EUW.since": …}`. Those of an answer are only served by the mock, faked.
  */
-export function superjsonPaths(values: Record<string, unknown>): Record<string, unknown> | undefined {
-  const out = Object.fromEntries(Object.entries(values).filter(([p]) => !p.split(".").some((seg) => isDataKey(seg) || isEmail(seg) || isDataLike(seg))));
+export function superjsonPaths(values: Record<string, unknown>, written = true): Record<string, unknown> | undefined {
+  const compound = (p: string) => p.split(/(?<!\\)\./).some((seg) => {
+    const key = seg.replace(/\\(.)/g, "$1");
+    return isCompoundKey(key) && !namesThings(key);
+  });
+  const out = Object.fromEntries(Object.entries(values).filter(([p]) => !p.split(".").some((seg) => isDataKey(seg) || isEmail(seg) || isDataLike(seg)) && !(written && compound(p))));
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -457,7 +464,7 @@ function trpcUnits(ex: Exchange): Unit[] | undefined {
   const isSuper = (x: unknown) => isObject(x) && "json" in x && Object.keys(x).every((k) => k === "json" || k === "meta");
   const superjson = [...inputs, ...outputs].some(isSuper);
   const unwrap = (x: unknown) => (superjson && isSuper(x) ? (x as Record<string, unknown>).json : x);
-  const metaOf = (x: unknown) => (superjson && isSuper(x) && isObject((x as any).meta) && isObject((x as any).meta.values) ? superjsonPaths((x as any).meta.values) : undefined);
+  const metaOf = (x: unknown, written = true) => (superjson && isSuper(x) && isObject((x as any).meta) && isObject((x as any).meta.values) ? superjsonPaths((x as any).meta.values, written) : undefined);
   return procs.map((procedure, i) => {
     const r = list[i];
     const meta = metaOf(inputs[i]);
@@ -470,7 +477,7 @@ function trpcUnits(ex: Exchange): Unit[] | undefined {
         ...(meta ? { superjsonMeta: meta } : {}),
         input: unwrap(inputs[i]),
         output: unwrap(outputs[i]),
-        ...(metaOf(outputs[i]) ? { outputMeta: metaOf(outputs[i]) } : {}),
+        ...(metaOf(outputs[i], false) ? { outputMeta: metaOf(outputs[i], false) } : {}),
         hasOutput: isObject(r) && isObject(r.result),
         error: isObject(r) && !!r.error,
       },

@@ -117,6 +117,10 @@ export interface Capture {
   host: string;
   /** Values that are data (ids, names, tokens), for judging the leak guard. */
   data: Set<string>;
+  /** Names of people and slots that the capture has only in dictionary keys (`okilic#EUW`): no file may contain one. */
+  onlyInKeys: Set<string>;
+  /** Compound property names of ordinary records (`user.name`, `application/json`): client.ts must declare them. */
+  propertyNames: Set<string>;
 }
 
 interface Resource {
@@ -443,6 +447,58 @@ function restRoutes(api: Api, res: Resource): Route[] {
   const names = Object.keys(routes);
   const wanted = new Set(["list", "get", ...r.shuffle(names).slice(0, r.int(2, 7))]);
   return names.filter((n) => wanted.has(n)).map((n) => routes[n]!);
+}
+
+/** A made-up handle: letters only, and no word of any API ("zokavi"). */
+const handle = (r: Rng): string => Array.from({ length: r.int(3, 4) }, () => r.chars(1, "bdghjkmnpvyz") + r.chars(1, "aeiou")).join("");
+
+/** How apps join a person or a slot with something else into one dictionary key. `hide` marks the part that is data. */
+const KEY_STYLES: ((r: Rng, sep: string) => (hide: (v: string) => string) => string)[] = [
+  (r, sep) => (hide) => `${hide(handle(r))}${sep}${r.pick(["EUW", "TR", "NA", "KR"])}`,
+  (r, sep) => (hide) => `${hide(handle(r))}${sep}${r.pick(["work", "home", "mobile"])}`,
+  (r, sep) => (hide) => `${r.pick(["work", "home", "team"])}${sep}${hide(handle(r))}`,
+  (r, sep) => (hide) => `${r.chars(1, "abcdefgh")}${sep}${hide(handle(r))}`,
+  (r, sep) => (hide) => `${hide(handle(r))}${sep}${hide(handle(r))}`,
+  (r) => (hide) => `${hide(handle(r))}[${r.int(0, 30)}]`,
+  (r) => (hide) => `items[${r.int(0, 30)}][${hide(handle(r))}]`,
+  (r) => (hide) => hide(`${r.chars(2, "0123456789")}|${r.chars(2, "0123456789")}`),
+];
+
+/** Records whose property names have a dot, a slash or a bracket in them, as real APIs write them. */
+const COMPOUND_NAMES = [
+  ["user.name", "user.email", "user.role"],
+  ["user.name", "order.status", "order.note"],
+  ["address.city", "address.country"],
+  ["page.size", "page.number", "page.total"],
+  ["service.name", "service.version", "host.name"],
+  ["app.theme", "app.language", "editor.theme"],
+  ["application/json", "text/plain"],
+  ["application/json", "application/xml", "image/svg+xml"],
+  ["items[0]", "items[1]"],
+  ["filter[status]", "filter[type]"],
+];
+
+/**
+ * Dictionaries keyed by a person or a slot joined with something else, where nothing else in the capture names them,
+ * and ordinary records with compound property names. Both hold values of one shape, so only the keys differ.
+ */
+function keyRoutes(api: Api, r: Rng, onlyInKeys: Set<string>, propertyNames: Set<string>): Route[] {
+  const base = (name: string, body: Json, r2: Rng): Call => ({ route: `GET keys ${name}`, method: "GET", origin: api.host, path: [...api.base, seg("overview"), seg(name)], trailingSlash: api.slash, query: [], authed: true, callHeaders: {}, primary: true, ...answerJson(api, r2, body) });
+  const valueOf = (): ((r2: Rng) => Json) => r.pick<(r2: Rng) => Json>([(r2) => ({ wins: r2.int(1, 90) }), (r2) => ({ wins: r2.int(1, 90), rank: r2.pick(["gold", "silver"]) }), (r2) => r2.int(1, 90), (r2) => r2.pick(["gold", "silver"]), (r2) => [r2.int(1, 9)], (r2) => r2.chance(0.5)]);
+  const routes: Route[] = [];
+  if (r.chance(0.7)) {
+    const style = r.pick(KEY_STYLES);
+    const sep = r.pick(["#", "/", "|", ".", ":", "@", "~", "+", "=", ",", ";", "!", "&", "*", "$", "%", "^"]);
+    const value = valueOf();
+    routes.push((r2) => base("standings", Object.fromEntries(Array.from({ length: r2.int(2, 5) }, () => [style(r2, sep)((v) => (onlyInKeys.add(v), v)), value(r2)])), r2));
+  }
+  if (r.chance(0.5)) {
+    const names = r.pick(COMPOUND_NAMES);
+    const value = valueOf();
+    names.forEach((n) => propertyNames.add(n));
+    routes.push((r2) => base("details", Object.fromEntries(names.map((n) => [n, value(r2)])), r2));
+  }
+  return routes;
 }
 
 function sessionRoutes(api: Api): Route[] {
@@ -936,6 +992,18 @@ export function buildCapture(seed: number): Capture {
     const c = route(r);
     if (c.expected.returns === "value") fresh.push(c);
   }
+  // Drawn from a generator of their own and recorded last, so that a seed's other calls don't depend on them.
+  const onlyInKeys = new Set<string>();
+  const propertyNames = new Set<string>();
+  const rk = rng(seed + 1_000_000_007);
+  for (const route of keyRoutes(api, rk, onlyInKeys, propertyNames)) {
+    for (let n = rk.pick([1, 1, 2, 3]); n > 0; n--) {
+      const c = route(rk);
+      recorded.push({ entry: all.length, calls: [c], batch: false });
+      all.push({ json: harEntry(c, urlOf(c), undefined, c.response), calls: [c], batch: false });
+    }
+    fresh.push(route(rk));
+  }
   const har = JSON.stringify({ log: { version: "1.2", creator: { name: "WebInspector", version: "537.36" }, entries: all.map((e) => e.json) } });
-  return { seed, har, recorded, fresh, noise: noiseAt, auth, appHeaders, userHeaders, trustedOrigins, host, data };
+  return { seed, har, recorded, fresh, noise: noiseAt, auth, appHeaders, userHeaders, trustedOrigins, host, data, onlyInKeys, propertyNames };
 }

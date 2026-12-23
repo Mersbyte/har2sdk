@@ -19,6 +19,7 @@
  *     are compared with every value in its place (graphql.ts). A document without inline values must be unchanged.
  *  9. A query parameter whose name has white space in it (`?user name=…`) is left out, with a warning: free text in a
  *     name may be recorded data (SECURITY.md, "query parameters whose names carry data"). run.ts checks the warning.
+ *     `user.name` in a record is the same name then, and may become a dictionary key instead of a property.
  * 10. A word in a path (`/items/winter-sale`) that nothing else in the capture marks as an id stays in the path, so
  *     one route can become several methods, or two routes (`/items/winter-sale`, `/items/status`) one. Each still
  *     sends its recorded request. Numbers, uuids and other
