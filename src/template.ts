@@ -12,8 +12,16 @@ import { isDataLike, isIdentity, isIdShaped, isTainted, personWord, type Taint }
 import { customMethod } from "./naming.js";
 import { isPlural, safeIdentifier, setOwn, singular } from "./words.js";
 
-/** A parameter may carry a fixed file extension or custom method after it: `/products/{productId}.json`, `/operations/{operationId}:cancel`. */
-export type Token = { kind: "literal"; value: string } | { kind: "param"; name: string; prefix?: string; suffix?: string };
+/**
+ * `raw`: a literal the app sent with an encoded character that paths also allow as it is (`c%2B%2B`): sent as recorded,
+ * since some servers tell `%2B` from `+`.
+ *
+ * A parameter may carry a fixed file extension or custom method after it: `/products/{productId}.json`, `/operations/{operationId}:cancel`.
+ */
+export type Token = { kind: "literal"; value: string; raw?: string } | { kind: "param"; name: string; prefix?: string; suffix?: string };
+
+/** A path segment with an encoded sub-delimiter, `:` or `@`, and nothing that needs escaping in code or JSON. */
+const ENCODED_LITERAL = /^(?=.*%(?:40|3A|21|24|26|27|28|29|2A|2B|2C|3B|3D))(?:[A-Za-z0-9._~!&(),;=:@+-]|%[0-9A-F]{2})+$/i;
 
 /** How a token reads in a path template: "users", "{userId}", "{productId}.json", "@{handle}". */
 export function tokenText(t: Token): string {
@@ -270,9 +278,10 @@ export function templatePaths(samples: PathSample[], opts: TemplateOptions = {})
       }
       // `/operations/48213:cancel`: an id with a custom method after it. Only an API action word counts as one, so
       // free text after a colon (a user name) stays inside the parameter.
-      const verb = !forced.has(i) ? customMethod(seg) : undefined;
-      if (verb && !isTainted(opts.taint, verb) && !isIdentity(opts.taint, verb)) {
-        if (classify(seg.slice(0, -verb.length - 1), i) === null) {
+      const verb = !forced.has(i) ? pathVerb(seg, opts.taint) : undefined;
+      if (verb) {
+        // The value may read as a parameter only with the verb after it (`naïve-café:cancel`): the verb stays in the path too.
+        if (classify(seg.slice(0, -verb.length - 1), i) === null || classify(seg, i) === null) {
           tokens.push(null);
           suffixes[i] = ":" + verb;
           return;
@@ -307,7 +316,7 @@ export function templatePaths(samples: PathSample[], opts: TemplateOptions = {})
   for (const p of opts.params ?? []) if (!matched.has(p)) opts.warnings?.push(`--param "${p}" matched no recorded path.`);
 
   let list = [...entries.values()];
-  if (!opts.noMerge) list = applyLearnedParams(mergeSiblings(list), opts.taint, opts.members);
+  if (!opts.noMerge) list = applyLearnedParams(mergeSiblings(list, opts.taint), opts.taint, opts.members);
 
   // A name decided for one path (from an echo) holds for every path that shares the prefix.
   const shared = new Map<string, string>();
@@ -326,8 +335,10 @@ export function templatePaths(samples: PathSample[], opts: TemplateOptions = {})
     };
     const valuesAt = (i: number) => [...e.pathnames].map((p) => strip(splitPath(p)[i] ?? "", i));
     const names = paramNames(e.tokens, e.hints, valuesAt);
+    const [recorded = ""] = e.pathnames;
+    const raw = recorded.split("/").filter((x) => x.length > 0);
     const tokens: Token[] = e.tokens.map((t, i) =>
-      t === null ? { kind: "param", name: names[i]!, ...(e.prefixes[i] ? { prefix: e.prefixes[i] } : {}), ...(e.suffixes[i] ? { suffix: e.suffixes[i] } : {}) } : { kind: "literal", value: t },
+      t === null ? { kind: "param", name: names[i]!, ...(e.prefixes[i] ? { prefix: e.prefixes[i] } : {}), ...(e.suffixes[i] ? { suffix: e.suffixes[i] } : {}) } : { kind: "literal", value: t, ...(ENCODED_LITERAL.test(raw[i] ?? "") ? { raw: raw[i]! } : {}) },
     );
     const template = "/" + tokens.map(tokenText).join("/");
     for (const pathname of e.pathnames) {
@@ -342,7 +353,13 @@ export function templatePaths(samples: PathSample[], opts: TemplateOptions = {})
   return out;
 }
 
-function mergeSiblings(input: Entry[]): Entry[] {
+/** The custom method at the end of a segment (`48213:cancel`), unless the word is recorded data. */
+function pathVerb(seg: string, taint: Taint | undefined): string | undefined {
+  const verb = customMethod(seg);
+  return verb && !isTainted(taint, verb) && !isIdentity(taint, verb) ? verb : undefined;
+}
+
+function mergeSiblings(input: Entry[], taint: Taint | undefined): Entry[] {
   let list = input;
   let changed = true;
   let guard = 0;
@@ -353,7 +370,7 @@ function mergeSiblings(input: Entry[]): Entry[] {
       const groups = new Map<string, Entry[]>();
       for (const e of list) {
         if (e.tokens.length <= i || e.tokens[i] === null) continue;
-        const sig = e.origin + "\u0000" + e.tokens.length + "\u0000" + e.tokens.map((_, j) => (j === i ? "*" : tk(e, j))).join("/");
+        const sig = e.origin + "\u0000" + e.tokens.length + "\u0000" + e.tokens.map((_, j) => (j === i ? "*:" + (pathVerb(e.tokens[i]!, taint) ?? "") : tk(e, j))).join("/");
         let g = groups.get(sig);
         if (!g) groups.set(sig, (g = []));
         g.push(e);
@@ -362,6 +379,8 @@ function mergeSiblings(input: Entry[]): Entry[] {
         if (group.length < 2) continue;
         const verdict = shouldMerge(group, i);
         if (!verdict) continue;
+        // `/items/blue-mug:cancel` and `/items/oak-table:cancel`: the custom method stays in the path.
+        const verb = pathVerb(group[0]!.tokens[i]!, taint);
         const merged: Entry = {
           origin: group[0]!.origin,
           tokens: group[0]!.tokens.map((t, j) => (j === i ? null : t)),
@@ -371,7 +390,7 @@ function mergeSiblings(input: Entry[]): Entry[] {
           echoed: new Set(group.flatMap((g) => [...g.echoed])),
           langs: new Set(group.flatMap((g) => [...g.langs])),
           hints: { ...Object.assign({}, ...group.map((g) => g.hints)), ...(verdict === "locale" ? { [i]: "locale" } : {}) },
-          suffixes: { ...group[0]!.suffixes },
+          suffixes: { ...group[0]!.suffixes, ...(verb ? { [i]: ":" + verb } : {}) },
           prefixes: { ...group[0]!.prefixes },
         };
         // An entry with that exact template may already exist (from pass 1).
@@ -468,6 +487,8 @@ function applyLearnedParams(input: Entry[], taint: Taint | undefined, members?: 
         )
           continue;
         e.tokens = e.tokens.map((t, j) => (j === i ? null : t));
+        const verb = pathVerb(lit, taint);
+        if (verb) e.suffixes[i] = ":" + verb;
         if (known.hints[i] && !e.hints[i]) e.hints[i] = known.hints[i]!;
         changed = true;
       }

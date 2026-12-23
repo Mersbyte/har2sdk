@@ -13,24 +13,7 @@ export interface KnownBug {
   match(m: Mismatch, r: SeedResult): boolean;
 }
 
-/** "expected A, sent B" (compare.ts). */
-const sides = (m: Mismatch): [string, string] => {
-  const at = m.detail.lastIndexOf(", sent ");
-  return [m.detail.slice(0, at), m.detail.slice(at)];
-};
-const INDEXED = /"[^"[\]]+\[\d+\]"/;
-
 export const KNOWN: KnownBug[] = [
-  {
-    id: "RT-01",
-    title: "decimals such as `2.50` in a query or form are typed `number`, which sends `2.5`",
-    match: (m) => m.kind === "types of arguments" && /TS2322 Type '(string|\(string \| number\)\[\]|string\[\])' is not assignable to type '(number|number\[\]|number \| boolean( \| undefined)?)'/.test(m.detail),
-  },
-  {
-    id: "RT-02",
-    title: "query parameters named `items[0]` are dropped",
-    match: (m) => m.kind === "request query" && INDEXED.test(sides(m)[0]) && !INDEXED.test(sides(m)[1]),
-  },
   {
     id: "RT-08",
     title: "a capture is refused because `username` or `password`, the client's own words, are also recorded values",
@@ -40,21 +23,6 @@ export const KNOWN: KnownBug[] = [
     id: "RT-09",
     title: "without `_resourceType`, GET calls answered with something other than JSON are taken for page noise",
     match: (m) => m.kind === "no method for a recorded call" && /^GET .*, answer \d+ (?!application\/json)/.test(m.detail),
-  },
-  {
-    id: "RT-11",
-    title: "`:cancel` after some ids becomes part of the parameter and is sent as `%3Acancel`",
-    match: (m) => m.kind === "request path" && /%3A/i.test(sides(m)[1]) && !/%3A/i.test(sides(m)[0]),
-  },
-  {
-    id: "RT-12",
-    title: "a path word recorded as `c%2B%2B` is requested as `c++`",
-    // The word is in the method's path (`GET /sets/c++/products`), so it isn't an argument that lost its encoding.
-    match: (m) => {
-      const [route, wanted] = sides(m)[0].split("): expected ");
-      const words = (wanted ?? "").split("/").filter((s) => /%[0-9a-f]{2}/i.test(s));
-      return m.kind === "request path" && words.length > 0 && words.every((w) => route!.split("/").includes(decodeURIComponent(w)));
-    },
   },
   {
     id: "RT-13",

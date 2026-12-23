@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { generateFromHar } from "../src/index.js";
+import { scanText } from "../src/leak.js";
 import { entry, har } from "./helpers.js";
 
 const B = "https://api.acme.test";
@@ -112,5 +113,79 @@ describe("RT-03 JSON the app sent as text/plain", () => {
     expect(sent[0]!.headers.get("content-type")).toBe("text/plain;charset=UTF-8");
     expect(sent[0]!.body).toBe('{"text":"b"}');
     expect(Object.keys(JSON.parse(r.files["openapi.json"]!).paths["/api/notes"].post.requestBody.content)).toEqual(["text/plain;charset=UTF-8"]);
+  });
+});
+
+describe("RT-01 text that a number would change", () => {
+  it("`2.50`, `1.0`, `-0` and long decimals are typed string and sent as given", async () => {
+    for (const text of ["2.50", "1.0", "-0", "0.10", "00.5", "123456789012345.67"]) {
+      const r = gen([entry({ url: `${B}/api/items?amount=${text}`, resBody: [] })]);
+      const { client, sent } = await load(r);
+      expect(r.files["client.ts"], text).toMatch(/amount\??: string\b/);
+      await client.listItems({ amount: text });
+      expect(new URL(sent[0]!.url).searchParams.get("amount")).toBe(text);
+    }
+  });
+  it("numbers that survive stay numbers", () => {
+    for (const text of ["2.5", "10", "-3", "0", "0.125"]) expect(gen([entry({ url: `${B}/api/items?amount=${text}`, resBody: [] })]).files["client.ts"], text).toMatch(/amount\??: number\b/);
+  });
+  it("a form field too", () => {
+    const r = gen([entry({ method: "POST", url: `${B}/api/payments`, reqMime: "application/x-www-form-urlencoded", reqBody: "amount=2.50&count=2", resBody: {} })]);
+    expect(r.files["client.ts"]).toMatch(/amount: string;\s+count: number;/);
+  });
+});
+
+describe("RT-02 query parameters with a list position in the name", () => {
+  it("`items[0]` and `lines[12][qty]` are parameters", async () => {
+    const r = gen([entry({ url: `${B}/api/quote?items[0]=mug&items[1]=lamp&lines[12][qty]=2`, resBody: {} })]);
+    expect(r.warnings.join("\n")).not.toContain("Left out query parameters");
+    const { client, sent } = await load(r);
+    await client.getQuote({ "items[0]": "cup", "items[1]": "bed", "lines[12][qty]": 3 });
+    expect([...new URL(sent[0]!.url).searchParams]).toEqual([["items[0]", "cup"], ["items[1]", "bed"], ["lines[12][qty]", "3"]]);
+  });
+  it("an id, an email or a name with digits in brackets is still left out, with a warning", () => {
+    for (const name of ["role[48213]", "role[100]", "role[ece@corp.example]", "role[ece.kaya77]"]) {
+      const r = gen([entry({ url: `${B}/api/quote?page=1&${encodeURIComponent(name)}=x`, resBody: {} })]);
+      expect(r.warnings.join("\n"), name).toContain("Left out query parameters");
+      expect(Object.values(r.files).join("\n"), name).not.toContain(name.slice(5, -1));
+    }
+  });
+});
+
+describe("RT-12 a path word recorded percent-encoded", () => {
+  it("is requested as recorded, in the client and the spec", async () => {
+    const r = gen([entry({ url: `${B}/api/tags/c%2B%2B/posts`, resBody: [] }), entry({ url: `${B}/api/users/@me`, resBody: {} })]);
+    const { client, sent } = await load(r);
+    for (const o of r.plan.ops) await client[o.ep.name]();
+    expect(sent.map((s) => s.url).sort()).toEqual([`${B}/api/tags/c%2B%2B/posts`, `${B}/api/users/@me`]);
+    expect(Object.keys(JSON.parse(r.files["openapi.json"]!).paths).sort()).toEqual(["/api/tags/c%2B%2B/posts", "/api/users/@me"]);
+  });
+  it("the leak guard finds a recorded value in such a word", () => {
+    const r = gen([entry({ url: `${B}/api/session`, resBody: { username: "ece+kaya" } }), entry({ url: `${B}/api/reports/ece%2Bkaya/summary`, resBody: {} })]);
+    expect(Object.values(r.files).join("\n")).not.toMatch(/ece(%2B|\+)kaya/i);
+    expect(scanText('request("GET", "/api/reports/ece%2Bkaya/summary")', r.model.taint, "client.ts").length).toBeGreaterThan(0);
+  });
+});
+
+describe("RT-11 a custom method after an id that doesn't look like one", () => {
+  const order = (id: string, verb = "") => entry({ method: verb ? "POST" : "GET", url: `${B}/v1/orders/${encodeURIComponent(id)}${verb}`, resBody: { total: 5 } });
+  it("stays in the path", async () => {
+    for (const ids of [["48213", "48214", "q&a", "c++"], ["Q3 report.pdf", "why?.txt", "48213"]]) {
+      const r = gen(ids.flatMap((id) => [order(id), order(id, ":cancel")]));
+      expect(methods(r).filter((id) => id.includes("cancel") || id.startsWith("POST")), ids.join()).toEqual(["POST /v1/orders/{orderId}:cancel"]);
+      const { client, sent } = await load(r);
+      await client.cancelOrder({ orderId: "a b" });
+      expect(sent[0]!.url).toBe(`${B}/v1/orders/a%20b:cancel`);
+    }
+  });
+  it("stays in the path when only the siblings show that it is an id", () => {
+    const body = { subject: "x", total: 5, open: true };
+    const cancel = (id: string) => entry({ method: "POST", url: `${B}/v1/orders/${encodeURIComponent(id)}:cancel`, resBody: body });
+    expect(methods(gen(["naïve-café", "c++", "q&a"].map(cancel)))).toEqual(["POST /v1/orders/{orderId}:cancel"]);
+  });
+  it("a word that isn't a known action stays inside the parameter: it can be a user name", () => {
+    const r = gen([1, 2, 3].map((i) => entry({ method: "POST", url: `${B}/v1/orders/4821${i}:okilic`, resBody: { owner: "okilic" } })));
+    expect(methods(r)).toEqual(["POST /v1/orders/{orderId}"]);
+    expect(r.files["client.ts"]).not.toContain("okilic");
   });
 });
