@@ -166,3 +166,21 @@ describe("RT-12 a path word recorded percent-encoded", () => {
     expect(scanText('request("GET", "/api/reports/ece%2Bkaya/summary")', r.model.taint, "client.ts").length).toBeGreaterThan(0);
   });
 });
+
+describe("RT-11 a custom method after an id that doesn't look like one", () => {
+  const order = (id: string, verb = "") => entry({ method: verb ? "POST" : "GET", url: `${B}/v1/orders/${encodeURIComponent(id)}${verb}`, resBody: { total: 5 } });
+  it("stays in the path", async () => {
+    for (const ids of [["48213", "48214", "q&a", "c++"], ["Q3 report.pdf", "why?.txt", "48213"]]) {
+      const r = gen(ids.flatMap((id) => [order(id), order(id, ":cancel")]));
+      expect(methods(r).filter((id) => id.includes("cancel") || id.startsWith("POST")), ids.join()).toEqual(["POST /v1/orders/{orderId}:cancel"]);
+      const { client, sent } = await load(r);
+      await client.cancelOrder({ orderId: "a b" });
+      expect(sent[0]!.url).toBe(`${B}/v1/orders/a%20b:cancel`);
+    }
+  });
+  it("a word that isn't a known action stays inside the parameter: it can be a user name", () => {
+    const r = gen([1, 2, 3].map((i) => entry({ method: "POST", url: `${B}/v1/orders/4821${i}:okilic`, resBody: { owner: "okilic" } })));
+    expect(methods(r)).toEqual(["POST /v1/orders/{orderId}"]);
+    expect(r.files["client.ts"]).not.toContain("okilic");
+  });
+});

@@ -13,6 +13,7 @@ Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `tes
 - Decimals in a query, path or form were typed `number` even when a number loses their text: `amount=2.50` was sent as `2.5`, `version=1.0` as `1`. Text is typed `number` only when the number gives exactly that text again; other values are `string`. (RT-01)
 - Query parameters named with a list position (`items[0]`, `lines[12][qty]`) were left out as if the name carried data. One or two digits in brackets are a position now; an id of three digits or more, an email or a name in brackets is still left out, with a warning. (RT-02)
 - A path word recorded percent-encoded (`/tags/c%2B%2B`) was requested as `/tags/c++`, which some servers read as something else. It is sent as recorded, and `openapi.json` has the same path. (RT-12)
+- A custom method after an id that does not look like one (`/orders/c%2B%2B:cancel`, or a word that only its siblings show to be an id) became part of the parameter and was sent as `%3Acancel`. It stays in the path. (RT-11)
 
 ## 0.7.0
 

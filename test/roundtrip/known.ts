@@ -13,12 +13,6 @@ export interface KnownBug {
   match(m: Mismatch, r: SeedResult): boolean;
 }
 
-/** "expected A, sent B" (compare.ts). */
-const sides = (m: Mismatch): [string, string] => {
-  const at = m.detail.lastIndexOf(", sent ");
-  return [m.detail.slice(0, at), m.detail.slice(at)];
-};
-
 export const KNOWN: KnownBug[] = [
   {
     id: "RT-08",
@@ -29,11 +23,6 @@ export const KNOWN: KnownBug[] = [
     id: "RT-09",
     title: "without `_resourceType`, GET calls answered with something other than JSON are taken for page noise",
     match: (m) => m.kind === "no method for a recorded call" && /^GET .*, answer \d+ (?!application\/json)/.test(m.detail),
-  },
-  {
-    id: "RT-11",
-    title: "`:cancel` after some ids becomes part of the parameter and is sent as `%3Acancel`",
-    match: (m) => m.kind === "request path" && /%3A/i.test(sides(m)[1]) && !/%3A/i.test(sides(m)[0]),
   },
   {
     id: "RT-13",
