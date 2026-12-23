@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { generateFromHar } from "../src/index.js";
+import { scanText } from "../src/leak.js";
 import { entry, har } from "./helpers.js";
 
 const B = "https://api.acme.test";
@@ -148,5 +149,20 @@ describe("RT-02 query parameters with a list position in the name", () => {
       expect(r.warnings.join("\n"), name).toContain("Left out query parameters");
       expect(Object.values(r.files).join("\n"), name).not.toContain(name.slice(5, -1));
     }
+  });
+});
+
+describe("RT-12 a path word recorded percent-encoded", () => {
+  it("is requested as recorded, in the client and the spec", async () => {
+    const r = gen([entry({ url: `${B}/api/tags/c%2B%2B/posts`, resBody: [] }), entry({ url: `${B}/api/users/@me`, resBody: {} })]);
+    const { client, sent } = await load(r);
+    for (const o of r.plan.ops) await client[o.ep.name]();
+    expect(sent.map((s) => s.url).sort()).toEqual([`${B}/api/tags/c%2B%2B/posts`, `${B}/api/users/@me`]);
+    expect(Object.keys(JSON.parse(r.files["openapi.json"]!).paths).sort()).toEqual(["/api/tags/c%2B%2B/posts", "/api/users/@me"]);
+  });
+  it("the leak guard finds a recorded value in such a word", () => {
+    const r = gen([entry({ url: `${B}/api/session`, resBody: { username: "ece+kaya" } }), entry({ url: `${B}/api/reports/ece%2Bkaya/summary`, resBody: {} })]);
+    expect(Object.values(r.files).join("\n")).not.toMatch(/ece(%2B|\+)kaya/i);
+    expect(scanText('request("GET", "/api/reports/ece%2Bkaya/summary")', r.model.taint, "client.ts").length).toBeGreaterThan(0);
   });
 });

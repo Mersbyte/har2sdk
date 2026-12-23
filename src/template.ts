@@ -12,8 +12,16 @@ import { isDataLike, isIdentity, isIdShaped, isTainted, personWord, type Taint }
 import { customMethod } from "./naming.js";
 import { isPlural, safeIdentifier, setOwn, singular } from "./words.js";
 
-/** A parameter may carry a fixed file extension or custom method after it: `/products/{productId}.json`, `/operations/{operationId}:cancel`. */
-export type Token = { kind: "literal"; value: string } | { kind: "param"; name: string; prefix?: string; suffix?: string };
+/**
+ * `raw`: a literal the app sent with an encoded character that paths also allow as it is (`c%2B%2B`): sent as recorded,
+ * since some servers tell `%2B` from `+`.
+ *
+ * A parameter may carry a fixed file extension or custom method after it: `/products/{productId}.json`, `/operations/{operationId}:cancel`.
+ */
+export type Token = { kind: "literal"; value: string; raw?: string } | { kind: "param"; name: string; prefix?: string; suffix?: string };
+
+/** A path segment with an encoded sub-delimiter, `:` or `@`, and nothing that needs escaping in code or JSON. */
+const ENCODED_LITERAL = /^(?=.*%(?:40|3A|21|24|26|27|28|29|2A|2B|2C|3B|3D))(?:[A-Za-z0-9._~!&(),;=:@+-]|%[0-9A-F]{2})+$/i;
 
 /** How a token reads in a path template: "users", "{userId}", "{productId}.json", "@{handle}". */
 export function tokenText(t: Token): string {
@@ -326,8 +334,10 @@ export function templatePaths(samples: PathSample[], opts: TemplateOptions = {})
     };
     const valuesAt = (i: number) => [...e.pathnames].map((p) => strip(splitPath(p)[i] ?? "", i));
     const names = paramNames(e.tokens, e.hints, valuesAt);
+    const [recorded = ""] = e.pathnames;
+    const raw = recorded.split("/").filter((x) => x.length > 0);
     const tokens: Token[] = e.tokens.map((t, i) =>
-      t === null ? { kind: "param", name: names[i]!, ...(e.prefixes[i] ? { prefix: e.prefixes[i] } : {}), ...(e.suffixes[i] ? { suffix: e.suffixes[i] } : {}) } : { kind: "literal", value: t },
+      t === null ? { kind: "param", name: names[i]!, ...(e.prefixes[i] ? { prefix: e.prefixes[i] } : {}), ...(e.suffixes[i] ? { suffix: e.suffixes[i] } : {}) } : { kind: "literal", value: t, ...(ENCODED_LITERAL.test(raw[i] ?? "") ? { raw: raw[i]! } : {}) },
     );
     const template = "/" + tokens.map(tokenText).join("/");
     for (const pathname of e.pathnames) {

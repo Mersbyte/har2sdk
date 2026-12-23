@@ -348,11 +348,11 @@ function pathExpr(op: PlannedOp): string {
   if (!ep.tokens.length) return JSON.stringify("/");
   const end = ep.trailingSlash ? "/" : "";
   const hasParam = ep.tokens.some((t) => t.kind === "param");
-  if (!hasParam) return JSON.stringify("/" + ep.tokens.map((t) => encodeLiteral(t.kind === "param" ? "" : t.value)).join("/") + end);
+  if (!hasParam) return JSON.stringify("/" + ep.tokens.map((t) => (t.kind === "param" ? "" : (t.raw ?? encodeLiteral(t.value)))).join("/") + end);
   // Escape for a template literal only when one is emitted: a backslash before "$" in a JSON string is a real backslash
   // ("/odata/$metadata" would request "/odata//$metadata").
   const tpl = (x: string) => x.replace(/[`\\$]/g, "\\$&");
-  const parts = ep.tokens.map((t) => (t.kind === "param" ? tpl(encodeLiteral(t.prefix ?? "")) + `\${enc(params${access(t.name)})}` + tpl(encodeLiteral(t.suffix ?? "")) : tpl(encodeLiteral(t.value))));
+  const parts = ep.tokens.map((t) => (t.kind === "param" ? tpl(encodeLiteral(t.prefix ?? "")) + `\${enc(params${access(t.name)})}` + tpl(encodeLiteral(t.suffix ?? "")) : tpl(t.raw ?? encodeLiteral(t.value))));
   return "`/" + parts.join("/") + end + "`";
 }
 

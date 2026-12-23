@@ -36,16 +36,6 @@ export const KNOWN: KnownBug[] = [
     match: (m) => m.kind === "request path" && /%3A/i.test(sides(m)[1]) && !/%3A/i.test(sides(m)[0]),
   },
   {
-    id: "RT-12",
-    title: "a path word recorded as `c%2B%2B` is requested as `c++`",
-    // The word is in the method's path (`GET /sets/c++/products`), so it isn't an argument that lost its encoding.
-    match: (m) => {
-      const [route, wanted] = sides(m)[0].split("): expected ");
-      const words = (wanted ?? "").split("/").filter((s) => /%[0-9a-f]{2}/i.test(s));
-      return m.kind === "request path" && words.length > 0 && words.every((w) => route!.split("/").includes(decodeURIComponent(w)));
-    },
-  },
-  {
     id: "RT-13",
     title: "`DELETE /files/report.pdf` is taken for a static file",
     match: (m) => m.kind === "no method for a recorded call" && /^(?!GET|HEAD)[A-Z]+ .*\.[a-z0-9]{2,5}, answer /.test(m.detail),
