@@ -9,6 +9,7 @@ Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `tes
 - An app that serves many GraphQL or RPC operations at one URL could get another origin as `baseUrl`, since the URL counted as one endpoint. Each operation counts now, as each is a method. (RT-07)
 - An API key in the query (`?api_key=…`) was a required parameter of every method, although the `apiKey` option sends it. It is optional now, except on another origin that uses a key of its own. (RT-10)
 - Constant headers of the API (`x-app-version`) were not sent when the page also called other origins often: those calls counted against them. Only calls to `baseUrl` count now. (RT-06)
+- A JSON body the app sent as `text/plain` was sent as `application/json`, which a server can reject and which makes a browser send a CORS preflight the app never needed. It is sent as recorded now, in `openapi.json` too. (RT-03)
 
 ## 0.7.0
 

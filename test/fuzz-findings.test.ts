@@ -102,3 +102,15 @@ describe("RT-06 constant headers next to calls to other origins", () => {
     expect(sent[1]!.headers.has("x-app-version")).toBe(false);
   });
 });
+
+describe("RT-03 JSON the app sent as text/plain", () => {
+  it("is sent as text/plain, in the client and the spec", async () => {
+    // `fetch(url, { method: "POST", body: JSON.stringify(…) })` without a content type.
+    const r = gen([entry({ method: "POST", url: `${B}/api/notes`, reqMime: "text/plain;charset=UTF-8", reqBody: { text: "a" }, resBody: { id: 1 } })]);
+    const { client, sent } = await load(r);
+    await client.createNote({ text: "b" });
+    expect(sent[0]!.headers.get("content-type")).toBe("text/plain;charset=UTF-8");
+    expect(sent[0]!.body).toBe('{"text":"b"}');
+    expect(Object.keys(JSON.parse(r.files["openapi.json"]!).paths["/api/notes"].post.requestBody.content)).toEqual(["text/plain;charset=UTF-8"]);
+  });
+});

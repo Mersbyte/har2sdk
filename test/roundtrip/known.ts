@@ -19,7 +19,6 @@ const sides = (m: Mismatch): [string, string] => {
   return [m.detail.slice(0, at), m.detail.slice(at)];
 };
 const INDEXED = /"[^"[\]]+\[\d+\]"/;
-const JSON_AS_TEXT = /expected text\/plain;\s?charset=utf-8, sent application\/json$/i;
 
 export const KNOWN: KnownBug[] = [
   {
@@ -31,11 +30,6 @@ export const KNOWN: KnownBug[] = [
     id: "RT-02",
     title: "query parameters named `items[0]` are dropped",
     match: (m) => m.kind === "request query" && INDEXED.test(sides(m)[0]) && !INDEXED.test(sides(m)[1]),
-  },
-  {
-    id: "RT-03",
-    title: "JSON the app sent as `text/plain` is sent as `application/json`",
-    match: (m) => m.kind === "request content-type" && JSON_AS_TEXT.test(m.detail),
   },
   {
     id: "RT-08",
