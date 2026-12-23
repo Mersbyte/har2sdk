@@ -75,10 +75,12 @@ export interface Taint {
   propertyWords: Set<string>;
   /** The paths of the generated calls, lower-cased: a key that is one of the app's own routes is no evidence. */
   routes: string;
+  /** The JSON-RPC methods of the generated calls, lower-cased: the client sends them, so neither is a key that is one. */
+  methods: Set<string>;
 }
 
 export function emptyTaint(): Taint {
-  return { values: new Set(), aliases: new Set(), allowed: new Set(), identities: new Set(), identityForms: new Set(), labels: new Set(), nameParts: new Set(), secrets: new Set(), weakIdentities: new Set(), dictionaryKeys: new Set(), propertyWords: new Set(), routes: "" };
+  return { values: new Set(), aliases: new Set(), allowed: new Set(), identities: new Set(), identityForms: new Set(), labels: new Set(), nameParts: new Set(), secrets: new Set(), weakIdentities: new Set(), dictionaryKeys: new Set(), propertyWords: new Set(), routes: "", methods: new Set() };
 }
 
 const IDENTITY_WORDS = new Set(
@@ -530,11 +532,18 @@ export class TaintCollector {
   /** Is it part of a call the client is generated from? Only those give {@link Taint.propertyWords}. */
   generated = false;
 
+  /** superjson annotations: their keys are paths, not names (see {@link noteKeys}). */
+  private readonly paths = new WeakSet<object>();
+
   /** Objects with compound keys, by the place they were seen in: the keys of all samples together are the evidence. */
-  private readonly compound = new Map<string, Map<string, ValueForm>>();
+  private readonly compound = new Map<string, Map<string, { kinds: Set<string>; fields: Set<string> }>>();
 
   /** An object's keys, as evidence for {@link compoundKeys}. */
   private noteKeys(value: object, key: string | undefined, depth: number, dataKeys: ReadonlySet<string>): void {
+    // superjson's `{ json: { stats: { since } }, meta: { values: { "stats.since": ["Date"] } } }`: paths into `json`, whose own keys are noted.
+    const { json, meta } = value as { json?: unknown; meta?: unknown };
+    if (isObject(json) && isObject(meta) && isObject(meta.values) && Object.keys(meta.values).every((p) => leadsInto(json, p))) this.paths.add(meta.values);
+    if (this.paths.has(value)) return;
     const entries = Object.entries(value);
     if (entries.some(([k]) => isCompoundKey(k))) {
       const at = `${this.site}\n${depth}\n${key ?? ""}`;
@@ -543,8 +552,10 @@ export class TaintCollector {
       for (const [k, v] of entries) {
         const f = valueForm(v);
         const old = seen.get(k);
-        if (old) seen.set(k, { kinds: new Set([...old.kinds, ...f.kinds]), fields: [...new Set([...old.fields, ...f.fields])] });
-        else if (seen.size < 5000) seen.set(k, f);
+        if (old) {
+          for (const x of f.kinds) old.kinds.add(x);
+          for (const x of f.fields) old.fields.add(x);
+        } else if (seen.size < 5000) seen.set(k, { kinds: new Set(f.kinds), fields: new Set(f.fields) });
       }
     }
     // A record's fields differ in type; an object whose values are all alike may be a dictionary, whose keys name nothing.
@@ -554,7 +565,7 @@ export class TaintCollector {
 
   /** Once everything is read: which compound keys are data (keys.ts)? */
   compoundKeys(): void {
-    for (const seen of this.compound.values()) addDictionaryKeys(this.taint, [...seen]);
+    for (const seen of this.compound.values()) addDictionaryKeys(this.taint, [...seen].map(([k, f]) => [k, { kinds: f.kinds, fields: [...f.fields] }]));
   }
 
   /** The payload of a JWT (`eyJ….eyJ….sig`, alone or after an auth scheme), read as a person's JSON. */
@@ -671,6 +682,23 @@ function fold(w: string): string {
   return w.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i");
 }
 
+/** Does a superjson path ("items.0.since", a dot inside a key as "\\.") lead to a value of `json`? */
+function leadsInto(json: unknown, path: string): boolean {
+  let at = json;
+  for (const seg of path.split(/(?<!\\)\./)) {
+    const key = seg.replace(/\\(.)/g, "$1");
+    if (typeof at !== "object" || at === null || !Object.hasOwn(at, key)) return false;
+    at = (at as Record<string, unknown>)[key];
+  }
+  return true;
+}
+
+/** The methods of a JSON-RPC 2.0 request: the API's words, which the client sends as they are. */
+function rpcMethods(ex: Exchange): string[] {
+  const body = ex.requestBody?.kind === "json" ? ex.requestBody.value : undefined;
+  return (Array.isArray(body) ? body : [body]).flatMap((c) => (isObject(c) && c.jsonrpc === "2.0" && typeof c.method === "string" ? [c.method.toLowerCase()] : []));
+}
+
 /** An endpoint's place in the capture: its path with the ids in it left open. */
 function siteOf(ex: Exchange): string {
   return `${ex.method} ${ex.origin}${ex.pathname.split("/").map((s) => (/\p{Nd}/u.test(s) || isDataLike(s) ? "*" : s)).join("/")}`;
@@ -686,7 +714,7 @@ export function addDictionaryKeys(taint: Taint, entries: readonly (readonly [str
   for (const k of keys) {
     const lower = k.trim().toLowerCase();
     taint.dictionaryKeys.add(lower);
-    if (dataLength(lower) >= 5 && !/^[\p{Nd}.]+$/u.test(lower) && !VERSIONISH.test(lower) && !taint.routes.includes(lower)) taint.values.add(lower);
+    if (dataLength(lower) >= 5 && !/^[\p{Nd}.]+$/u.test(lower) && !VERSIONISH.test(lower) && !taint.routes.includes(lower) && !taint.methods.has(lower)) taint.values.add(lower);
   }
   return keys.length > 0;
 }
@@ -704,6 +732,7 @@ export function isDictionaryKey(taint: Taint | undefined, key: string): boolean 
 export function collectTaint(exchanges: Exchange[], evidence: Exchange[] = []): Taint {
   const c = new TaintCollector();
   c.taint.routes = [...new Set(exchanges.map((ex) => ex.pathname.toLowerCase()))].join("\n");
+  for (const ex of exchanges) for (const m of rpcMethods(ex)) c.taint.methods.add(m);
   const generated = new Set(exchanges);
   for (const ex of exchanges) {
     c.taint.allowed.add(ex.origin.toLowerCase());

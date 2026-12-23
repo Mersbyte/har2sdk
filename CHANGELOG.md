@@ -1,12 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
-Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `test/fuzz-findings.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
+**What you will notice after regenerating**
 
-- **Privacy.** A dictionary keyed by recorded values became named properties and a type in `client.ts` and `openapi.json` when the keys had punctuation other than `_ . : @ -` between letters and digits (`{"photo#2.png": {…}}`), and the leak guard did not report it. Such keys are data now, by the same rules as `photo2.png`. In 0.7.0 and before. (RT-14)
-- **Privacy.** The same happened to dictionary keys that join a person or a slot with something else when they had no digit, no letter, or the form of a form field: `okilic#EUW`, `okilic/work`, `o.kilic`, `okilic[1]`, `items[12][okilic]`, `05|32`. Sibling keys joined in the same way that hold values of the same shape are now a dictionary, in the generated files, the prompt, MCP, `inspect` and the mock, unless every word in them is a usual word of property names or one this capture uses as a property name (`user.name`, `application/json`, `items[0]`). The rules are in `src/keys.ts`, what is still not caught in SECURITY.md. In 0.7.0 and before. (RT-15)
-- Changed with RT-15: an object of values of one type whose compound keys have a word har2sdk doesn't know (`{"zorgon.weight": 1, "zorgon.height": 2}`) is typed `Record<string, number>` instead of getting named properties, unless the capture uses the word as a property name elsewhere.
+- **More `Record<string, T>`.** Objects whose keys are data are no longer interfaces with those keys as properties: `{"okilic#EUW": {…}, "zkaya#TR1": {…}}`, `{"photo#2.png": {…}}`. Code that used `stats["okilic#EUW"]` still compiles, unless `noUncheckedIndexedAccess` is on: then the value can be `undefined`.
+- **Some real property names become `Record<string, T>` too.** An object whose compound keys hold values of one type and have a word har2sdk doesn't know, such as `{"feature.darkMode": true, "feature.beta": false}` or `{"spring.datasource.url": "a", "spring.jpa.show": "b"}`, can't be told from one keyed by people, so it loses its named properties. Names that a specification defines (`$ref`, `@context`, `xs:int`, `video/mp4`) keep them. When the names stay, and why no better rule is safe, is in `docs/KNOWN-ISSUES.md`.
+- **Some `number` parameters become `string`.** A query, path or form value recorded as `2.50` or `1.0` is typed `string`, since a number would be sent as `2.5` or `1`: pass `"2.50"`. (RT-01)
+- **An API key in the query is an optional parameter.** The `apiKey` option sends it, so you can stop passing it. (RT-10)
+- **New parameters and methods.** Query parameters such as `items[0]` are no longer left out; a method like `:cancel` after an unusual id is a method of its own instead of a part of the id; calls that were dropped before (`DELETE /files/report.pdf`, text and CSV downloads in Firefox and Safari captures) are generated. (RT-02, RT-11, RT-13, RT-09)
+- **Different requests.** JSON recorded as `text/plain` is sent as `text/plain`, JSON-RPC notifications have no `id`, and more of the API's constant headers are sent. The default `baseUrl` can change for an app that serves many GraphQL or RPC operations at one URL. (RT-03, RT-04, RT-06, RT-07)
+
+Most of these bugs were found by a new test that makes up random APIs, records them and checks that the generated client sends the same requests again (`docs/FUZZ-PROGRESS.md`). Tests are in `test/fuzz-findings.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
+
+**Privacy**
+- Dictionary keys with punctuation other than `_ . : @ -` between letters and digits (`{"photo#2.png": {…}}`) became named properties and a type in `client.ts` and `openapi.json`, and the leak guard did not report it. They are data now, by the same rules as `photo2.png`. In 0.7.0 and before. (RT-14)
+- The same happened to keys that join a person or a slot with something else and have no digit, no letter, or the form of a form field: `okilic#EUW`, `okilic/work`, `o.kilic`, `okilic[1]`, `items[12][okilic]`, `05|32`. Sibling keys joined in the same way whose values are alike are now a dictionary, in the generated files, the prompt, MCP, `inspect` and the mock, unless every word in them is a usual word of property names or one this capture uses as a property name (`user.name`, `application/json`, `items[0]`), or a specification defines the name. A query parameter with the name of such a key is left out with a warning. The rules are in `src/keys.ts`. In 0.7.0 and before. (RT-15)
+- **Still not caught:** people's names as dictionary keys that look like ordinary property names (`{"ayse": 3, "mert": 5}`, `ayse_kara`, `ayse-kara`, `AyseKara`), when the capture has them nowhere else. There is no warning. SECURITY.md, *Limits*, now says what to check by hand before you share the output.
+
+**Correctness**
 - `basicAuth` with a character outside Latin-1 (`şifre`) threw `InvalidCharacterError` before any request. The pair is now encoded as UTF-8 (RFC 7617). (RT-05)
 - JSON-RPC notifications were sent with an `id`, so the server took them for calls. A method only ever recorded without an `id` is now sent without one. (RT-04)
 - An app that serves many GraphQL or RPC operations at one URL could get another origin as `baseUrl`, since the URL counted as one endpoint. Each operation counts now, as each is a method. (RT-07)
@@ -17,9 +29,11 @@ Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `tes
 - Query parameters named with a list position (`items[0]`, `lines[12][qty]`) were left out as if the name carried data. One or two digits in brackets are a position now; an id of three digits or more, an email or a name in brackets is still left out, with a warning. (RT-02)
 - A path word recorded percent-encoded (`/tags/c%2B%2B`) was requested as `/tags/c++`, which some servers read as something else. It is sent as recorded, and `openapi.json` has the same path. (RT-12)
 - A custom method after an id that does not look like one (`/orders/c%2B%2B:cancel`, or a word that only its siblings show to be an id) became part of the parameter and was sent as `%3Acancel`. It stays in the path. (RT-11)
-- A capture was refused (exit 2) when `username` or `password` was a recorded value and the client has the `basicAuth` option, whose own words they are. They are ignored only in a client that has the option; every other word is judged as before. (RT-08)
 - Captures without `_resourceType` (Firefox and Safari do not write it) lost GET calls answered with text, CSV or a file: they were taken for page noise. The request header `sec-fetch-dest: empty`, which says that a script made the request, now counts as well. (RT-09)
 - A call that is not a GET on a path ending like a static file (`DELETE /files/report.pdf`) was dropped as a static asset. (RT-13)
+
+**False refusals**
+- A capture was refused (exit 2) when `username` or `password` was a recorded value and the client has the `basicAuth` option, whose own words they are. They are ignored only in a client that has the option; every other word is judged as before. (RT-08)
 
 ## 0.7.0
 

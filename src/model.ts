@@ -9,9 +9,8 @@ import { isJsonMime, isObject, loadHar, NOT_JSON, parseJson, type Body, type Exc
 import { findFragmentHead, graphqlListItems, graphqlLiftMatches, graphqlTokens, removeHashComments, replaceQuoted, trimLineEnds } from "./linear.js";
 import { emptyShape, observe, observeText, type Shape } from "./infer.js";
 import { assignNames, customMethod } from "./naming.js";
-import { collectTaint, isDataLike, isGraphqlDataNumber, isGraphqlIdArg, isIdentity, isIdentityKey, isIdKey, isTainted, scrubberFor, type Taint } from "./leak.js";
+import { collectTaint, isDataLike, isGraphqlDataNumber, isGraphqlIdArg, isDictionaryKey, isIdentity, isIdentityKey, isIdKey, isTainted, scrubberFor, type Taint } from "./leak.js";
 import { isContactName, isDataKey, isEmail, isPersonalName, isSecretValue, isSensitiveHeader, isSensitiveName, redactScalar, REDACTED, Scrubber } from "./redact.js";
-import { isCompoundKey, namesThings } from "./keys.js";
 import { isPlural, setOwn, singular, words } from "./words.js";
 import { splitPath, templatePaths, tokenText, type PathSample, type Token } from "./template.js";
 
@@ -303,7 +302,7 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
       const id = `${ex.method} ${hostPart}${path}${suffix}`;
       let a = acc.get(id);
       if (!a) acc.set(id, (a = newAccumulator(id, ex, tokens, path, unit)));
-      addSample(a, ex, values, unit);
+      addSample(a, ex, values, unit, taint);
     }
   }
 
@@ -418,15 +417,10 @@ function jsonRpcUnits(ex: Exchange): Unit[] | undefined {
  * superjson `meta.values` ({ "since": ["Date"] }) without the entries whose path
  * runs through a dictionary keyed by data ("seen.ord-77314"): those keys are
  * recorded values, and a path into them won't match the next call anyway.
- * @param written the paths of a request are written into client.ts, so a compound key counts as data unless all its
- *   words name things (keys.ts): `{"okilic#EUW.since": …}`. Those of an answer are only served by the mock, faked.
+ * (A request's paths are also checked against its generated type before they are written: plan.ts.)
  */
-export function superjsonPaths(values: Record<string, unknown>, written = true): Record<string, unknown> | undefined {
-  const compound = (p: string) => p.split(/(?<!\\)\./).some((seg) => {
-    const key = seg.replace(/\\(.)/g, "$1");
-    return isCompoundKey(key) && !namesThings(key);
-  });
-  const out = Object.fromEntries(Object.entries(values).filter(([p]) => !p.split(".").some((seg) => isDataKey(seg) || isEmail(seg) || isDataLike(seg)) && !(written && compound(p))));
+export function superjsonPaths(values: Record<string, unknown>): Record<string, unknown> | undefined {
+  const out = Object.fromEntries(Object.entries(values).filter(([p]) => !p.split(".").some((seg) => isDataKey(seg) || isEmail(seg) || isDataLike(seg))));
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -464,7 +458,7 @@ function trpcUnits(ex: Exchange): Unit[] | undefined {
   const isSuper = (x: unknown) => isObject(x) && "json" in x && Object.keys(x).every((k) => k === "json" || k === "meta");
   const superjson = [...inputs, ...outputs].some(isSuper);
   const unwrap = (x: unknown) => (superjson && isSuper(x) ? (x as Record<string, unknown>).json : x);
-  const metaOf = (x: unknown, written = true) => (superjson && isSuper(x) && isObject((x as any).meta) && isObject((x as any).meta.values) ? superjsonPaths((x as any).meta.values, written) : undefined);
+  const metaOf = (x: unknown) => (superjson && isSuper(x) && isObject((x as any).meta) && isObject((x as any).meta.values) ? superjsonPaths((x as any).meta.values) : undefined);
   return procs.map((procedure, i) => {
     const r = list[i];
     const meta = metaOf(inputs[i]);
@@ -477,7 +471,7 @@ function trpcUnits(ex: Exchange): Unit[] | undefined {
         ...(meta ? { superjsonMeta: meta } : {}),
         input: unwrap(inputs[i]),
         output: unwrap(outputs[i]),
-        ...(metaOf(outputs[i], false) ? { outputMeta: metaOf(outputs[i], false) } : {}),
+        ...(metaOf(outputs[i]) ? { outputMeta: metaOf(outputs[i]) } : {}),
         hasOutput: isObject(r) && isObject(r.result),
         error: isObject(r) && !!r.error,
       },
@@ -945,7 +939,7 @@ function isProtocolQuery(unit: Unit, name: string, value: string): boolean {
   return false;
 }
 
-function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, string>, unit: Unit): void {
+function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, string>, unit: Unit, taint: Taint): void {
   a.count++;
   a.samples.push(ex.index);
   // tRPC's last segment is the procedure, not part of the endpoint's path.
@@ -986,7 +980,8 @@ function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, stri
     }
     for (const [k, values] of seen) {
       // ?role[oguz@kilic.dev]=admin: a name that carries data can't be an SDK parameter.
-      if (k.split(/[[\]]+/).some((part) => part && !LIST_INDEX.test(part) && (isDataKey(part) || isEmail(part)))) {
+      // So does one that is also a key of a dictionary in a body (`okilic#EUW`, keys.ts).
+      if (isDictionaryKey(taint, k) || k.split(/[[\]]+/).some((part) => part && !LIST_INDEX.test(part) && (isDataKey(part) || isEmail(part)))) {
         a.droppedQueryNames++;
         continue;
       }

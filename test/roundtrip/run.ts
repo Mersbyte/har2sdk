@@ -215,7 +215,7 @@ export async function runSeed(seed: number, generate: Generate, dir: string): Pr
     const letters = (name: string) => name.replace(/[^a-z]/gi, "");
     const couldBeData = new Set(cap.recorded.flatMap((x) => x.calls.flatMap((c) => c.query.filter((q) => q.leftOut).map((q) => letters(q.name)))));
     const record = [...cap.propertyNames];
-    for (const name of record.some((n) => couldBeData.has(letters(n))) ? [] : record) if (!g.files["client.ts"]!.includes(`  ${JSON.stringify(name)}`)) add("a property name is missing from the types", "-", name);
+    for (const name of record.some((n) => couldBeData.has(letters(n))) ? [] : record) if (![name, JSON.stringify(name)].some((n) => ["", "?"].some((o) => g.files["client.ts"]!.includes(`\n  ${n}${o}: `)))) add("a property name is missing from the types", "-", name);
   }
 
   const base = /DEFAULT_BASE_URL = "([^"]*)"/.exec(g.files["client.ts"]!)?.[1];

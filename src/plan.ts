@@ -50,6 +50,8 @@ export interface PlannedOp {
   };
   /** Error bodies (4xx/5xx JSON), if any were recorded: one type, or a union of per-status types. */
   error?: { type: TypeNode; typeName: string; byStatus?: Map<number, TypeNode> };
+  /** The superjson annotations of the input that the client sends along: those of named properties. */
+  superjsonMeta?: Record<string, unknown>;
   /** True when the endpoint lives on a secondary origin. */
   foreignOrigin?: string;
 }
@@ -106,10 +108,30 @@ export function buildPlan(model: ApiModel, opts: PlanOptions = {}): Plan {
 
   const auto = registry.finalizeNames();
   if (auto.size) for (const op of ops) visitOp(op, (t) => renameRefs(t, auto));
+  for (const op of ops) {
+    const meta = op.ep.rpc?.superjsonMeta;
+    const input = op.body?.type;
+    const named = meta && input ? Object.entries(meta).filter(([path]) => namesProperty(registry, input, path)) : [];
+    if (named.length) op.superjsonMeta = Object.fromEntries(named);
+  }
   if (opts.annotations?.types) renameTypes(registry, ops, opts.annotations.types, warnings);
   if (opts.baseUrl !== undefined) checkBaseUrl(opts.baseUrl);
   const baseUrl = trimTrailingSlashes(opts.baseUrl ?? model.primaryOrigin);
   return { model, clientName, baseUrl, registry, ops, warnings };
+}
+
+/**
+ * Does a superjson path ("items.since", a dot inside a key as "\\.") lead through named properties of a type only?
+ * One that runs through a dictionary has recorded keys in it, which must not be written into the client.
+ */
+function namesProperty(registry: TypeRegistry, type: TypeNode, path: string): boolean {
+  let at = [type];
+  const flat = (t: TypeNode): TypeNode[] => (t.k === "union" ? t.options.flatMap(flat) : [t]);
+  for (const seg of path.split(/(?<!\\)\./).map((s) => s.replace(/\\(.)/g, "$1"))) {
+    at = at.flatMap(flat).flatMap((t) => (t.k === "ref" ? (registry.get(t.name)?.props.filter((p) => p.name === seg).map((p) => p.type) ?? []) : t.k === "array" && /^\d+$/.test(seg) ? [t.items] : []));
+    if (!at.length) return false;
+  }
+  return true;
 }
 
 function singularPascal(s: string): string {

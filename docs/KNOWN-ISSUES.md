@@ -2,6 +2,12 @@
 
 Problems found by reviews that are not fixed yet, with the reason. The newest are first; each review's full list is in CHANGELOG.md.
 
+## From the round-trip fuzzer and the final check of 0.8.0
+
+- **Types: some property names are taken for dictionary keys.** Since 0.8.0 an object is typed `Record<string, T>` when its compound keys hold values that are alike and have a word har2sdk doesn't know. That also happens to real property names: `{"spring.datasource.url": "a", "spring.jpa.show": "b"}`, `{"feature.darkMode": true, "feature.beta": false}`, HAL links (`acme:orders`, `acme:items`), units (`SO2(ppm)`, `NO2(ppm)`) and versioned vendor media types (`application/vnd.acme.v3+json`). Nothing in such an object tells it from `{"user.okilic": 1, "user.zkaya": 2}`: a shared prefix, or one known word among the keys, is there in both, and a rule that kept the first would let the names in the second through. The values are still typed and requests are not affected. The names stay when the capture uses the unknown word (`beta`, `acme`) as a property name elsewhere. Dotted names with plain values, like the first two examples, also stay when the object has values of another type (`{"count": 2, "feature.darkMode": true, "feature.beta": false}`). Names that a specification defines (`$ref`, `@context`, `xs:int`, `video/mp4`) always stay.
+- **Privacy: people's names as dictionary keys that look like property names** (`{"ayse": 3, "mert": 5}`, `ayse_kara`, `ayse-kara`, `AyseKara`) reach the output without a warning when the capture has them nowhere else. What to check by hand is in SECURITY.md, *Limits*.
+- **False refusals (older).** A word-like id (`desk-lamp`) that is used once in a path, with nothing that marks it as an id there, stays in the path, and the guard refuses the run. `--param` gets past it.
+
 ## From the 0.6.17 audit (review 24), not fixed in 0.6.19
 
 Fixed findings are in the 0.6.19 entry of CHANGELOG.md. These are open:
