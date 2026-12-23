@@ -36,7 +36,7 @@ Seeds are the first of 1000 that show the bug. Status: open until the pull reque
 | RT-10 | An API key in the query is a required parameter of every method, although the `apiKey` option sends it | 72 | 10, 19, 32 | fixed |
 | RT-11 | `:cancel` after some ids becomes part of the parameter and is sent as `%3Acancel` | 5 | 300, 763, 874 | fixed |
 | RT-12 | A path word recorded as `c%2B%2B` is requested as `c++` | 11 | 15, 61, 216 | fixed |
-| RT-13 | `DELETE /files/report.pdf` is taken for a static file | 7 | 20, 36, 40 | open |
+| RT-13 | `DELETE /files/report.pdf` is taken for a static file | 7 | 20, 36, 40 | fixed |
 
 ## Refused captures
 

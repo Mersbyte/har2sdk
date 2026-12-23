@@ -13,10 +13,4 @@ export interface KnownBug {
   match(m: Mismatch, r: SeedResult): boolean;
 }
 
-export const KNOWN: KnownBug[] = [
-  {
-    id: "RT-13",
-    title: "`DELETE /files/report.pdf` is taken for a static file",
-    match: (m) => m.kind === "no method for a recorded call" && /^(?!GET|HEAD)[A-Z]+ .*\.[a-z0-9]{2,5}, answer /.test(m.detail),
-  },
-];
+export const KNOWN: KnownBug[] = [];

@@ -16,6 +16,7 @@ Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `tes
 - A custom method after an id that does not look like one (`/orders/c%2B%2B:cancel`, or a word that only its siblings show to be an id) became part of the parameter and was sent as `%3Acancel`. It stays in the path. (RT-11)
 - A capture was refused (exit 2) when `username` or `password` was a recorded value and the client has the `basicAuth` option, whose own words they are. They are ignored only in a client that has the option; every other word is judged as before. (RT-08)
 - Captures without `_resourceType` (Firefox and Safari do not write it) lost GET calls answered with text, CSV or a file: they were taken for page noise. The request header `sec-fetch-dest: empty`, which says that a script made the request, now counts as well. (RT-09)
+- A call that is not a GET on a path ending like a static file (`DELETE /files/report.pdf`) was dropped as a static asset. (RT-13)
 
 ## 0.7.0
 

@@ -230,3 +230,14 @@ describe("RT-09 captures without _resourceType (Firefox, Safari)", () => {
     expect(methods(r)).toEqual(["GET /api/version"]);
   });
 });
+
+describe("RT-13 an API call on a path that ends like a static file", () => {
+  it("is kept when it isn't a GET", () => {
+    const r = gen([
+      entry({ url: `${B}/api/files`, resBody: [{ id: "report.pdf" }] }),
+      entry({ method: "DELETE", url: `${B}/api/files/report.pdf`, status: 204, resMime: "" }),
+      entry({ url: `${B}/assets/logo.svg`, resMime: "image/svg+xml", resText: "<svg/>", resourceType: "image" }),
+    ]);
+    expect(methods(r)).toEqual(["DELETE /api/files/{fileId}", "GET /api/files"]);
+  });
+});
