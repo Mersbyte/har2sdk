@@ -352,6 +352,9 @@ const ID_KEY = /^(\p{Nd}+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 
 const PROPERTYISH = /^([a-z]+\d{0,3}([A-Z][a-z]+\d{0,3})*|([A-Z][a-z]+\d{0,3})+|[a-z]+\d{0,3}([_-][a-z]+\d{0,3})*|[A-Z]+\d{0,3}(_[A-Z]+\d{0,3})*)$/;
 
+/** `items[0]`, `lines[12][qty]`, `filter[price][]`: a form field's path; what is in the brackets is judged where it is read. */
+const FORM_PATH = /^[A-Za-z_][\w.-]*(\[[A-Za-z_-]*\]|\[\d{1,2}\])+$/;
+
 /** A key that is a datum by its shape alone: an id, an email, a phone number, words with spaces. */
 export function isStrongDataKey(k: string): boolean {
   if (ID_KEY.test(k) || PREFIXED_KEY.test(k) || isEmail(k)) return true;
@@ -388,7 +391,8 @@ export function isDataKey(k: string): boolean {
   if (/\s/.test(k.trim())) return true;
   // Digits and letters of any script ("דוד-12", "李娜12"); a letter without case counts twice, as in dataLength.
   const len = k.length + (k.match(/\p{Lo}/gu) ?? []).length;
-  return len >= 5 && /\p{Nd}/u.test(k) && /\p{L}/u.test(k) && /^[\p{L}\p{M}\p{Nd}_.:@-]+$/u.test(k) && !PROPERTYISH.test(k);
+  // Any punctuation between them (`photo#2.png`, `plan+7/a`), but not a form's list position (`items[0]`, `lines[12][qty]`).
+  return len >= 5 && /\p{Nd}/u.test(k) && /\p{L}/u.test(k) && !PROPERTYISH.test(k) && !FORM_PATH.test(k);
 }
 
 // --- Scrubbing: realistic but fake data for mocks and examples ----------------

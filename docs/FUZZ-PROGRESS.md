@@ -20,7 +20,7 @@ A mismatch is one of three things: a bug to fix, an open bug listed in `known.ts
 
 ## Bugs found in 0.7.0
 
-Seeds are the first of 1000 that show the bug. Status: open until the pull request that removes it from `known.ts`.
+Counted over seeds 1 to 1000 of 0.7.0. Each has a small test in `test/fuzz-findings.test.ts`.
 
 | Id | Bug | Seeds of 1000 | First seeds | Status |
 |---|---|---|---|---|
@@ -37,12 +37,12 @@ Seeds are the first of 1000 that show the bug. Status: open until the pull reque
 | RT-11 | `:cancel` after some ids becomes part of the parameter and is sent as `%3Acancel` | 5 | 300, 763, 874 | fixed |
 | RT-12 | A path word recorded as `c%2B%2B` is requested as `c++` | 11 | 15, 61, 216 | fixed |
 | RT-13 | `DELETE /files/report.pdf` is taken for a static file | 7 | 20, 36, 40 | fixed |
+| RT-14 | **Leak:** a dictionary keyed by ids such as `photo#2.png` became named properties in the generated files, unnoticed by the leak guard (0.6.20 too) | 0 | 13401 | fixed |
 
 ## Refused captures
 
-Counted apart in every run. A refusal is justified when the fuzzer itself finds recorded data in the files: 4 of 1000 captures (seeds 165, 343, 427, 461). In each, a word-like id (`desk-lamp`) was used in a path once and nothing marked it as an id, so it stayed in the path, and the guard is right to refuse. `--param` solves it for a user. Any other refusal fails the test.
+Counted apart in every run. A refusal is justified when the fuzzer itself finds recorded data in the files: 3 of 1000 captures (seeds 165, 343, 461). In each, a word-like id (`desk-lamp`) was used in a path once and nothing marked it as an id, so it stayed in the path, and the guard is right to refuse. `--param` solves it for a user. Any other refusal fails the test.
 
 ## Left to do
 
-1. Fix RT-01 to RT-13, in related groups, each with a small failing test first.
-2. Not covered by the fuzzer yet: redirects, 304 answers, response bodies missing from the capture, uploads other than `FormData`, and whether a lifted GraphQL variable has the schema's type (`ID` or `Int`; the capture doesn't say).
+Every bug above is fixed; no seed fails. The fuzzer doesn't cover yet: redirects, 304 answers, response bodies missing from the capture, uploads other than `FormData`, GraphQL sent as something other than `application/json`, and whether a lifted GraphQL variable has the schema's type (`ID` or `Int`; the capture doesn't say).

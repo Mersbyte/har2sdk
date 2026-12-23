@@ -4,6 +4,7 @@
 
 Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `test/fuzz-findings.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
 
+- **Privacy.** A dictionary keyed by recorded values became named properties and a type in `client.ts` and `openapi.json` when the keys had punctuation other than `_ . : @ -` between letters and digits (`{"photo#2.png": {…}}`), and the leak guard did not report it. Such keys are data now, by the same rules as `photo2.png`. In 0.7.0 and before. (RT-14)
 - `basicAuth` with a character outside Latin-1 (`şifre`) threw `InvalidCharacterError` before any request. The pair is now encoded as UTF-8 (RFC 7617). (RT-05)
 - JSON-RPC notifications were sent with an `id`, so the server took them for calls. A method only ever recorded without an `id` is now sent without one. (RT-04)
 - An app that serves many GraphQL or RPC operations at one URL could get another origin as `baseUrl`, since the URL counted as one endpoint. Each operation counts now, as each is a method. (RT-07)
