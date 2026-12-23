@@ -43,11 +43,6 @@ export const KNOWN: KnownBug[] = [
     match: (m) => m.kind === "request rpc id" && m.detail.includes("expected no id (a notification)"),
   },
   {
-    id: "RT-05",
-    title: "`basicAuth` with characters outside Latin-1 throws",
-    match: (m) => m.kind === "the call failed before a request was sent" && m.detail.startsWith("InvalidCharacterError"),
-  },
-  {
     id: "RT-07",
     title: "another origin takes `baseUrl` when GraphQL or RPC serves many operations at one URL",
     // The API's own calls then go out without the headers, key and credentials meant for `baseUrl`.

@@ -407,7 +407,7 @@ function requestMethod(plan: Plan, ops: readonly PlannedOp[]): string[] {
       `      }`,
     );
   }
-  if (a.basic) authLines.push(`      if (this.options.basicAuth) headers["authorization"] = "Basic " + btoa(\`\${this.options.basicAuth.username}:\${this.options.basicAuth.password}\`);`);
+  if (a.basic) authLines.push(`      if (this.options.basicAuth) headers["authorization"] = "Basic " + btoa(String.fromCharCode(...new TextEncoder().encode(\`\${this.options.basicAuth.username}:\${this.options.basicAuth.password}\`)));`);
   if (a.apiKeyHeaders.length) authLines.push(`      if (this.options.apiKey !== undefined) headers[${JSON.stringify(a.apiKeyHeaders[0])}] = this.options.apiKey;`);
   else if (a.apiKeyQuery.length) authLines.push(`      if (this.options.apiKey !== undefined) to.searchParams.set(${JSON.stringify(a.apiKeyQuery[0])}, this.options.apiKey);`);
   if (a.cookieNames.length) authLines.push(`      if (this.options.cookie !== undefined) headers["cookie"] = this.options.cookie;`);

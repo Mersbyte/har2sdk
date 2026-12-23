@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `test/fuzz-findings.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
+
+- `basicAuth` with a character outside Latin-1 (`şifre`) threw `InvalidCharacterError` before any request. The pair is now encoded as UTF-8 (RFC 7617). (RT-05)
+
 ## 0.7.0
 
 **Regenerated clients can need changes:** GraphQL, JSON-RPC and tRPC methods whose calls had query parameters now take `params` first, and a custom method such as `:cancel` is a method of its own.
