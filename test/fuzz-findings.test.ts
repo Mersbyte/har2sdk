@@ -241,3 +241,26 @@ describe("RT-13 an API call on a path that ends like a static file", () => {
     expect(methods(r)).toEqual(["DELETE /api/files/{fileId}", "GET /api/files"]);
   });
 });
+
+describe("RT-14 dictionaries keyed by a value with punctuation in it", () => {
+  const record = { size: 5, open: true };
+  const byId = (body: object) => gen([entry({ url: `${B}/api/files/by-id`, resBody: body })]);
+  it("`{ \"photo#2.png\": {…} }` is a map: the key isn't written", () => {
+    const r = byId({ "photo#2.png": record });
+    expect(Object.values(r.files).join("\n")).not.toMatch(/photo/i);
+    expect(r.files["client.ts"]).toContain("Record<string, ");
+  });
+  it("generated: any printable character between letters and digits", () => {
+    for (let c = 0x21; c < 0x7f; c++) {
+      const [a, b] = [`zkaya${String.fromCharCode(c)}77x`, `okilic${String.fromCharCode(c)}81y`];
+      if (/[A-Za-z0-9_-]/.test(String.fromCharCode(c))) continue; // could be a property name (`thumb_200`)
+      for (const body of [{ [a]: record }, { [a]: record, [b]: record }, { [a]: 1, [b]: 2 }, { total: 2, [a]: record }]) expect(Object.values(byId(body).files).join("\n"), JSON.stringify(body)).not.toMatch(/zkaya|okilic/i);
+    }
+  });
+  it("property names stay: list positions in a form, `@odata.type`, `$ref`, `a.b`", () => {
+    const form = gen([entry({ method: "POST", url: `${B}/api/quotes`, reqMime: "application/x-www-form-urlencoded", reqBody: "items[0]=mug&items[1]=lamp", resBody: {} })]).files["client.ts"]!;
+    for (const name of ["items[0]", "items[1]"]) expect(form).toContain(`"${name}": string;`);
+    const names = byId({ "@odata.type": "x", $ref: "y", "a.b": 1, "content-type": "z", thumb_200: "u" }).files["client.ts"]!;
+    for (const name of ['"@odata.type"', "$ref", '"a.b"', '"content-type"', "thumb_200"]) expect(names).toContain(`${name}: `);
+  });
+});
