@@ -164,12 +164,20 @@ export function normaliseEntries(entries: HarEntry[]): Exchange[] {
       status: Number(entry.response.status) || 0,
       responseHeaders,
       responseBody: entry.response.content ? parseResponseBody(entry.response.content, resMime) : undefined,
-      resourceType: entry._resourceType,
+      resourceType: entry._resourceType ?? (fetchedByScript(requestHeaders) ? "fetch" : undefined),
       startedAt: entry.startedDateTime,
       ...withEvidence(entry, reqMime, resMime),
     });
   });
   return out;
+}
+
+/**
+ * Only Chromium's exports name the resource type, but every browser says in the request itself that a script made it
+ * (fetch metadata: `sec-fetch-dest: empty`), not a page, an image or a style sheet.
+ */
+function fetchedByScript(headers: Map<string, string>): boolean {
+  return headers.get("sec-fetch-dest") === "empty" && headers.get("sec-fetch-mode") !== "navigate";
 }
 
 /**

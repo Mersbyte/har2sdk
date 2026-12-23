@@ -204,3 +204,29 @@ describe("RT-08 the client's own words as recorded values", () => {
     expect(leaks("password", {}).length).toBeGreaterThan(0);
   });
 });
+
+describe("RT-09 captures without _resourceType (Firefox, Safari)", () => {
+  const script = { "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" };
+  const plain = (init: Parameters<typeof entry>[0]) => {
+    const { _resourceType, ...e } = entry(init);
+    return e as ReturnType<typeof entry>;
+  };
+  it("text, CSV and files a script fetched are API calls", () => {
+    const r = gen([
+      plain({ url: `${B}/api/version`, reqHeaders: script, resMime: "text/plain", resText: "2.4" }),
+      plain({ url: `${B}/api/orders/export`, reqHeaders: script, resMime: "text/csv", resText: "total\n5\n" }),
+      plain({ url: `${B}/api/orders/48213/invoice`, reqHeaders: script, resMime: "application/pdf", resText: "JVBERi0=" }),
+    ]);
+    expect(methods(r)).toEqual(["GET /api/orders/export", "GET /api/orders/{orderId}/invoice", "GET /api/version"]);
+  });
+  it("pages, scripts, images and style sheets are not", () => {
+    const r = gen([
+      plain({ url: `${B}/api/version`, reqHeaders: script, resBody: {} }),
+      plain({ url: `${B}/orders`, reqHeaders: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" }, resMime: "text/html", resText: "<p>hi</p>" }),
+      plain({ url: `${B}/app.js`, reqHeaders: { "sec-fetch-dest": "script", "sec-fetch-mode": "no-cors" }, resMime: "text/javascript", resText: "1" }),
+      plain({ url: `${B}/logo.png`, reqHeaders: { "sec-fetch-dest": "image", "sec-fetch-mode": "no-cors" }, resMime: "image/png", resText: "x" }),
+      plain({ url: `${B}/robots`, resMime: "text/plain", resText: "x" }),
+    ]);
+    expect(methods(r)).toEqual(["GET /api/version"]);
+  });
+});
