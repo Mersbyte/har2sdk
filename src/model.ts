@@ -926,6 +926,9 @@ function newAccumulator(id: string, ex: Exchange, tokens: Token[], path: string,
   };
 }
 
+/** `items[0]`, `lines[12][qty]`: a position in a list. Ids start at three digits (SECURITY.md). */
+const LIST_INDEX = /^\d{1,2}$/;
+
 const IGNORED_QUERY = new Set(["_", "_t", "cachebuster", "cb", "nocache"]);
 
 /** Query parameters the client writes itself for a GraphQL or RPC call, or that only repeat its name (`?opname=GetCart`). */
@@ -976,7 +979,7 @@ function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, stri
     }
     for (const [k, values] of seen) {
       // ?role[oguz@kilic.dev]=admin: a name that carries data can't be an SDK parameter.
-      if (k.split(/[[\]]+/).some((part) => part && (isDataKey(part) || isEmail(part)))) {
+      if (k.split(/[[\]]+/).some((part) => part && !LIST_INDEX.test(part) && (isDataKey(part) || isEmail(part)))) {
         a.droppedQueryNames++;
         continue;
       }

@@ -18,14 +18,8 @@ const sides = (m: Mismatch): [string, string] => {
   const at = m.detail.lastIndexOf(", sent ");
   return [m.detail.slice(0, at), m.detail.slice(at)];
 };
-const INDEXED = /"[^"[\]]+\[\d+\]"/;
 
 export const KNOWN: KnownBug[] = [
-  {
-    id: "RT-02",
-    title: "query parameters named `items[0]` are dropped",
-    match: (m) => m.kind === "request query" && INDEXED.test(sides(m)[0]) && !INDEXED.test(sides(m)[1]),
-  },
   {
     id: "RT-08",
     title: "a capture is refused because `username` or `password`, the client's own words, are also recorded values",

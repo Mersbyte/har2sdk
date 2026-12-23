@@ -133,3 +133,20 @@ describe("RT-01 text that a number would change", () => {
     expect(r.files["client.ts"]).toMatch(/amount: string;\s+count: number;/);
   });
 });
+
+describe("RT-02 query parameters with a list position in the name", () => {
+  it("`items[0]` and `lines[12][qty]` are parameters", async () => {
+    const r = gen([entry({ url: `${B}/api/quote?items[0]=mug&items[1]=lamp&lines[12][qty]=2`, resBody: {} })]);
+    expect(r.warnings.join("\n")).not.toContain("Left out query parameters");
+    const { client, sent } = await load(r);
+    await client.getQuote({ "items[0]": "cup", "items[1]": "bed", "lines[12][qty]": 3 });
+    expect([...new URL(sent[0]!.url).searchParams]).toEqual([["items[0]", "cup"], ["items[1]", "bed"], ["lines[12][qty]", "3"]]);
+  });
+  it("an id, an email or a name with digits in brackets is still left out, with a warning", () => {
+    for (const name of ["role[48213]", "role[100]", "role[ece@corp.example]", "role[ece.kaya77]"]) {
+      const r = gen([entry({ url: `${B}/api/quote?page=1&${encodeURIComponent(name)}=x`, resBody: {} })]);
+      expect(r.warnings.join("\n"), name).toContain("Left out query parameters");
+      expect(Object.values(r.files).join("\n"), name).not.toContain(name.slice(5, -1));
+    }
+  });
+});
