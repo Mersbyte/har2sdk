@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Annotations } from "./annotations.js";
 import { generateTypeScript } from "./codegen.js";
 import type { Exchange } from "./har.js";
-import { analyzeExchanges, analyzeHarText, type AnalyzeOptions, type ApiModel } from "./model.js";
+import { analyzeExchanges, analyzeHarText, type AnalyzeOptions, type ApiModel, type AuthInfo } from "./model.js";
 import { generateOpenApi, type OpenApiOptions } from "./openapi.js";
 import { aliasOf, scanText, type LeakFinding } from "./leak.js";
 import { buildPlan, type Plan } from "./plan.js";
@@ -50,7 +50,7 @@ export function generateFromModel(model: ApiModel, exchanges: Exchange[], opts: 
   // Leak guard: every output is checked against every recorded value. Examples are
   // fake data from the scrubber, which keeps timestamps on purpose ("createdAt"):
   // in a spec with examples, recorded dates are not reported, everything else is.
-  const ignore = (name: string) => (name === "openapi.json" && opts.examples ? withDates(boilerplate(), model.taint) : boilerplate());
+  const ignore = (name: string) => (name === "openapi.json" && opts.examples ? withDates(boilerplate(model.auth), model.taint) : boilerplate(model.auth));
   const leaks = Object.entries(files).flatMap(([name, text]) => scanText(withoutOwnNumbers(text), model.taint, name, ignore(name)));
   const warnings = [...plan.warnings];
   if (leaks.length) warnings.push(leakWarning(leaks));
@@ -87,7 +87,7 @@ export function paramPatterns(plan: Plan): string[] {
   const text = (segs: readonly (string | null)[]) => "/" + segs.map((s) => s ?? "*").join("/");
   // One scan reads every recorded value, so scans are counted, not paths: each distinct path once (8,000
   // GraphQL operations share `/graphql`), whole groups at a time, halving only a group that reports something.
-  const scan = (t: string) => scanText(t, plan.model.taint, "path", boilerplate()).length;
+  const scan = (t: string) => scanText(t, plan.model.taint, "path", boilerplate(plan.model.auth)).length;
   const found = (segs: (string | null)[]) => scan(text(segs));
   const paths = new Map<string, (string | null)[]>();
   for (const op of plan.ops) {
@@ -130,20 +130,24 @@ function withDates(words: Set<string>, taint: ApiModel["taint"]): Set<string> {
   return out;
 }
 
-let BOILERPLATE: Set<string> | undefined;
+const BOILERPLATE = new Map<string, Set<string>>();
 
 /**
  * Words the generator writes whatever the capture ("har2sdk", "ApiError",
  * "fetch"…): a recorded value that happens to be one of them is not a leak.
+ * The words of an auth option (`basicAuth: { username; password }`) count only when this client has the option.
  */
-function boilerplate(): Set<string> {
-  if (!BOILERPLATE) {
+function boilerplate(auth?: AuthInfo): Set<string> {
+  const key = auth?.basic ? "basic" : "";
+  let words = BOILERPLATE.get(key);
+  if (!words) {
     const model = analyzeExchanges([]);
+    model.auth.basic = !!auth?.basic;
     const plan = buildPlan(model);
     const text = generateTypeScript(plan) + JSON.stringify(generateOpenApi(plan));
-    BOILERPLATE = new Set(text.toLowerCase().split(/[^a-z0-9@._+\-~%]+/).filter(Boolean));
+    BOILERPLATE.set(key, (words = new Set(text.toLowerCase().split(/[^a-z0-9@._+\-~%]+/).filter(Boolean))));
   }
-  return BOILERPLATE;
+  return words;
 }
 
 /** One line per file: how many recorded values were found, with masked previews. */

@@ -14,6 +14,9 @@ Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `tes
 - Query parameters named with a list position (`items[0]`, `lines[12][qty]`) were left out as if the name carried data. One or two digits in brackets are a position now; an id of three digits or more, an email or a name in brackets is still left out, with a warning. (RT-02)
 - A path word recorded percent-encoded (`/tags/c%2B%2B`) was requested as `/tags/c++`, which some servers read as something else. It is sent as recorded, and `openapi.json` has the same path. (RT-12)
 - A custom method after an id that does not look like one (`/orders/c%2B%2B:cancel`, or a word that only its siblings show to be an id) became part of the parameter and was sent as `%3Acancel`. It stays in the path. (RT-11)
+- A capture was refused (exit 2) when `username` or `password` was a recorded value and the client has the `basicAuth` option, whose own words they are. They are ignored only in a client that has the option; every other word is judged as before. (RT-08)
+- Captures without `_resourceType` (Firefox and Safari do not write it) lost GET calls answered with text, CSV or a file: they were taken for page noise. The request header `sec-fetch-dest: empty`, which says that a script made the request, now counts as well. (RT-09)
+- A call that is not a GET on a path ending like a static file (`DELETE /files/report.pdf`) was dropped as a static asset. (RT-13)
 
 ## 0.7.0
 

@@ -192,7 +192,8 @@ export function classify(ex: Exchange, opts: FilterOptions = {}): DropReason | u
   const bodyIsJson = ex.responseBody?.kind === "json" || ex.responseBody?.kind === "missing" || ex.responseBody?.kind === "unparsed";
   const reqIsData = ex.requestBody?.kind === "json" || ex.requestBody?.kind === "form" || ex.requestBody?.kind === "multipart";
 
-  if (STATIC_EXT.test(ex.pathname) && !bodyIsJson) return "static-asset";
+  // Pages load assets with GET: `DELETE /files/report.pdf` is an API call.
+  if (STATIC_EXT.test(ex.pathname) && !bodyIsJson && (ex.method === "GET" || ex.method === "HEAD")) return "static-asset";
   if (/^(image|font|audio|video)\//.test(resMime) || /text\/css|javascript|ecmascript/.test(resMime)) return "static-asset";
   if (resMime.startsWith("text/html") && !reqIsData) return "document";
 

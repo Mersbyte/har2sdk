@@ -189,3 +189,55 @@ describe("RT-11 a custom method after an id that doesn't look like one", () => {
     expect(r.files["client.ts"]).not.toContain("okilic");
   });
 });
+
+describe("RT-08 the client's own words as recorded values", () => {
+  const basic = { authorization: "Basic " + Buffer.from("robot:swordfish-22-x").toString("base64") };
+  it("`username` and `password` from the basicAuth option aren't leaks", () => {
+    expect(gen([entry({ url: `${B}/api/fields?user=password`, reqHeaders: basic, resBody: [] })]).leaks).toEqual([]);
+    // A query parameter named with a space is data; written as an identifier it is `username`.
+    expect(gen([entry({ url: `${B}/api/fields?page=1&user%20name=x`, reqHeaders: basic, resBody: [] })]).leaks).toEqual([]);
+  });
+  it("any other recorded value is still reported, and so is this one where the client has no such option", () => {
+    const leaks = (value: string, reqHeaders: Record<string, string>) =>
+      generateFromHar(har([entry({ url: `${B}/api/fields?user=${value}`, reqHeaders, resBody: [] })]), { annotations: { endpoints: { "GET /api/fields": { description: `Fields of ${value}.` } } } }).leaks;
+    expect(leaks("okilic", basic).length).toBeGreaterThan(0);
+    expect(leaks("password", {}).length).toBeGreaterThan(0);
+  });
+});
+
+describe("RT-09 captures without _resourceType (Firefox, Safari)", () => {
+  const script = { "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" };
+  const plain = (init: Parameters<typeof entry>[0]) => {
+    const { _resourceType, ...e } = entry(init);
+    return e as ReturnType<typeof entry>;
+  };
+  it("text, CSV and files a script fetched are API calls", () => {
+    const r = gen([
+      plain({ url: `${B}/api/version`, reqHeaders: script, resMime: "text/plain", resText: "2.4" }),
+      plain({ url: `${B}/api/orders/export`, reqHeaders: script, resMime: "text/csv", resText: "total\n5\n" }),
+      plain({ url: `${B}/api/orders/48213/invoice`, reqHeaders: script, resMime: "application/pdf", resText: "JVBERi0=" }),
+    ]);
+    expect(methods(r)).toEqual(["GET /api/orders/export", "GET /api/orders/{orderId}/invoice", "GET /api/version"]);
+  });
+  it("pages, scripts, images and style sheets are not", () => {
+    const r = gen([
+      plain({ url: `${B}/api/version`, reqHeaders: script, resBody: {} }),
+      plain({ url: `${B}/orders`, reqHeaders: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" }, resMime: "text/html", resText: "<p>hi</p>" }),
+      plain({ url: `${B}/app.js`, reqHeaders: { "sec-fetch-dest": "script", "sec-fetch-mode": "no-cors" }, resMime: "text/javascript", resText: "1" }),
+      plain({ url: `${B}/logo.png`, reqHeaders: { "sec-fetch-dest": "image", "sec-fetch-mode": "no-cors" }, resMime: "image/png", resText: "x" }),
+      plain({ url: `${B}/robots`, resMime: "text/plain", resText: "x" }),
+    ]);
+    expect(methods(r)).toEqual(["GET /api/version"]);
+  });
+});
+
+describe("RT-13 an API call on a path that ends like a static file", () => {
+  it("is kept when it isn't a GET", () => {
+    const r = gen([
+      entry({ url: `${B}/api/files`, resBody: [{ id: "report.pdf" }] }),
+      entry({ method: "DELETE", url: `${B}/api/files/report.pdf`, status: 204, resMime: "" }),
+      entry({ url: `${B}/assets/logo.svg`, resMime: "image/svg+xml", resText: "<svg/>", resourceType: "image" }),
+    ]);
+    expect(methods(r)).toEqual(["DELETE /api/files/{fileId}", "GET /api/files"]);
+  });
+});
