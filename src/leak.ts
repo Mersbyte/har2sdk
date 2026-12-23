@@ -22,6 +22,7 @@
 import type { Exchange } from "./har.js";
 import { isObject, NOT_JSON, parseJson } from "./har.js";
 import { graphqlLiteralMatches, quotedStrings, replacePercentRuns, trimDotsDashesTildes } from "./linear.js";
+import { compoundDataKeys, isCompoundKey, valueForm, type ValueForm } from "./keys.js";
 import { dataKeysOf, isContactName, isDataKey, isEmail, isOrderingKey, isPersonalName, isPersonalNameWord, isSecretValue, isSensitiveName, Scrubber } from "./redact.js";
 import { singular, words } from "./words.js";
 
@@ -65,10 +66,19 @@ export interface Taint {
    * segment into a parameter on their own: `{"returnTo":"cart"}` doesn't make `/cart/items` a member path.
    */
   weakIdentities: Set<string>;
+  /**
+   * Compound keys of the capture's dictionaries that aren't made of naming words (`okilic#euw`, `zkaya/home`,
+   * see keys.ts), lower-cased. An object with one of them is a dictionary wherever it is seen.
+   */
+  dictionaryKeys: Set<string>;
+  /** Words of the property names of the generated calls' records: a compound key made of them can be a name. */
+  propertyWords: Set<string>;
+  /** The paths of the generated calls, lower-cased: a key that is one of the app's own routes is no evidence. */
+  routes: string;
 }
 
 export function emptyTaint(): Taint {
-  return { values: new Set(), aliases: new Set(), allowed: new Set(), identities: new Set(), identityForms: new Set(), labels: new Set(), nameParts: new Set(), secrets: new Set(), weakIdentities: new Set() };
+  return { values: new Set(), aliases: new Set(), allowed: new Set(), identities: new Set(), identityForms: new Set(), labels: new Set(), nameParts: new Set(), secrets: new Set(), weakIdentities: new Set(), dictionaryKeys: new Set(), propertyWords: new Set(), routes: "" };
 }
 
 const IDENTITY_WORDS = new Set(
@@ -515,6 +525,38 @@ export class TaintCollector {
 
   private inJwt = false;
 
+  /** Where the JSON now being read comes from: one endpoint's request or response. */
+  site = "";
+  /** Is it part of a call the client is generated from? Only those give {@link Taint.propertyWords}. */
+  generated = false;
+
+  /** Objects with compound keys, by the place they were seen in: the keys of all samples together are the evidence. */
+  private readonly compound = new Map<string, Map<string, ValueForm>>();
+
+  /** An object's keys, as evidence for {@link compoundKeys}. */
+  private noteKeys(value: object, key: string | undefined, depth: number, dataKeys: ReadonlySet<string>): void {
+    const entries = Object.entries(value);
+    if (entries.some(([k]) => isCompoundKey(k))) {
+      const at = `${this.site}\n${depth}\n${key ?? ""}`;
+      let seen = this.compound.get(at);
+      if (!seen) this.compound.set(at, (seen = new Map()));
+      for (const [k, v] of entries) {
+        const f = valueForm(v);
+        const old = seen.get(k);
+        if (old) seen.set(k, { kinds: new Set([...old.kinds, ...f.kinds]), fields: [...new Set([...old.fields, ...f.fields])] });
+        else if (seen.size < 5000) seen.set(k, f);
+      }
+    }
+    // A record's fields differ in type; an object whose values are all alike may be a dictionary, whose keys name nothing.
+    if (!this.generated || this.inJwt || dataKeys.size || new Set(entries.flatMap(([, v]) => [...valueForm(v).kinds])).size < 2) return;
+    for (const [k] of entries) if (k.length <= 64 && !isCompoundKey(k)) for (const w of words(k)) this.taint.propertyWords.add(w).add(singular(w));
+  }
+
+  /** Once everything is read: which compound keys are data (keys.ts)? */
+  compoundKeys(): void {
+    for (const seen of this.compound.values()) addDictionaryKeys(this.taint, [...seen]);
+  }
+
   /** The payload of a JWT (`eyJ….eyJ….sig`, alone or after an auth scheme), read as a person's JSON. */
   private jwtClaims(v: string): void {
     const m = /^(?:[A-Za-z][\w-]{0,20}\s+)?eyJ[\w-]{2,4000}\.(eyJ[\w-]{2,4000})\.[\w-]{0,4000}$/.exec(v);
@@ -555,6 +597,7 @@ export class TaintCollector {
       const here = person || personObject(value);
       this.joinedNames(value);
       const dataKeys = new Set(dataKeysOf(Object.keys(value), (k) => typeof (value as Record<string, unknown>)[k] === "object" && (value as Record<string, unknown>)[k] !== null));
+      this.noteKeys(value, key, depth, dataKeys);
       for (const [k, v] of Object.entries(value)) {
         if (skip?.(k, depth, value)) continue;
         if (dataKeys.has(k)) this.add(k, "key");
@@ -628,8 +671,40 @@ function fold(w: string): string {
   return w.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i");
 }
 
+/** An endpoint's place in the capture: its path with the ids in it left open. */
+function siteOf(ex: Exchange): string {
+  return `${ex.method} ${ex.origin}${ex.pathname.split("/").map((s) => (/\p{Nd}/u.test(s) || isDataLike(s) ? "*" : s)).join("/")}`;
+}
+
+/**
+ * Judge the keys of one object (or of all samples of it) and record the compound ones that are data. Each is also a
+ * value for the scanner to look for, unless it is a number or version (`1.0`), too short, or one of the app's routes.
+ * @returns whether there are any, i.e. whether the object is a dictionary.
+ */
+export function addDictionaryKeys(taint: Taint, entries: readonly (readonly [string, ValueForm])[]): boolean {
+  const keys = compoundDataKeys(entries, (w) => isPropertyWord(taint, w));
+  for (const k of keys) {
+    const lower = k.trim().toLowerCase();
+    taint.dictionaryKeys.add(lower);
+    if (dataLength(lower) >= 5 && !/^[\p{Nd}.]+$/u.test(lower) && !VERSIONISH.test(lower) && !taint.routes.includes(lower)) taint.values.add(lower);
+  }
+  return keys.length > 0;
+}
+
+/** A word this capture uses in its property names, and nowhere as data or as a part of a person's name. */
+export function isPropertyWord(taint: Taint | undefined, word: string): boolean {
+  return !!taint && taint.propertyWords.has(word) && !isTainted(taint, word) && !isNamePart(taint, word);
+}
+
+/** A compound key of one of the capture's dictionaries (see {@link Taint.dictionaryKeys}). */
+export function isDictionaryKey(taint: Taint | undefined, key: string): boolean {
+  return !!taint && taint.dictionaryKeys.has(key.trim().toLowerCase());
+}
+
 export function collectTaint(exchanges: Exchange[], evidence: Exchange[] = []): Taint {
   const c = new TaintCollector();
+  c.taint.routes = [...new Set(exchanges.map((ex) => ex.pathname.toLowerCase()))].join("\n");
+  const generated = new Set(exchanges);
   for (const ex of exchanges) {
     c.taint.allowed.add(ex.origin.toLowerCase());
     c.taint.allowed.add(ex.url.hostname.toLowerCase());
@@ -648,6 +723,8 @@ export function collectTaint(exchanges: Exchange[], evidence: Exchange[] = []): 
     }
   }
   for (const ex of [...exchanges, ...evidence]) {
+    c.site = `evidence ${siteOf(ex)}`;
+    c.generated = false;
     // GraphQL over GET: the variables under the arguments they feed, as for a POST body.
     const getQuery = ex.query.find(([k]) => k === "query")?.[1];
     const getVars = ex.query.find(([k]) => k === "variables")?.[1];
@@ -697,6 +774,8 @@ export function collectTaint(exchanges: Exchange[], evidence: Exchange[] = []): 
     }
     for (const body of [ex.requestBody, ex.responseBody]) {
       if (!body) continue;
+      c.site = `${body === ex.requestBody ? "request" : "response"} ${siteOf(ex)}`;
+      c.generated = generated.has(ex);
       if (body.kind === "json") {
         const v = body.value;
         // A batch (GraphQL, JSON-RPC) is a list of requests: each has its own protocol keys.
@@ -757,6 +836,8 @@ export function collectTaint(exchanges: Exchange[], evidence: Exchange[] = []): 
       }
     }
     // WebSocket frames, NDJSON bodies: the same documents, read as evidence only.
+    c.site = `frames ${siteOf(ex)}`;
+    c.generated = false;
     for (const text of ex.evidence ?? []) {
       const { docs, pairs } = frameContents(text);
       for (const doc of docs) c.json(doc, undefined, 0, skipProtocolKeys, personPath(ex.pathname));
@@ -815,6 +896,7 @@ export function collectTaint(exchanges: Exchange[], evidence: Exchange[] = []): 
     }
   }
   for (const w of c.weakOnly) c.taint.weakIdentities.add(w);
+  c.compoundKeys();
   return c.taint;
 }
 
@@ -1822,5 +1904,7 @@ export function scrubberFor(taint: Taint): Scrubber {
     keptHost: (h) => taint.allowed.has(h),
     label: (s) => isLabelOnly(taint, s),
     value: (s) => taint.secrets.has(s.trim().toLowerCase()),
+    dictionaryKey: (k) => isDictionaryKey(taint, k),
+    word: (w) => isPropertyWord(taint, w),
   });
 }

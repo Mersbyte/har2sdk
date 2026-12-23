@@ -210,6 +210,12 @@ export async function runSeed(seed: number, generate: Generate, dir: string): Pr
   } else {
     const all = Object.values(g.files).join("\n").toLowerCase();
     for (const v of cap.data) if (distinctive(v) && all.includes(v.toLowerCase()) && hasEvidence(cap, v)) add("leak", "-", v);
+    for (const v of cap.onlyInKeys) if (all.includes(v.toLowerCase())) add("leak of a dictionary key", "-", v);
+    // `?user name=…` is a name that could be data (compare.ts, 9), and `user.name` is the same name.
+    const letters = (name: string) => name.replace(/[^a-z]/gi, "");
+    const couldBeData = new Set(cap.recorded.flatMap((x) => x.calls.flatMap((c) => c.query.filter((q) => q.leftOut).map((q) => letters(q.name)))));
+    const record = [...cap.propertyNames];
+    for (const name of record.some((n) => couldBeData.has(letters(n))) ? [] : record) if (!g.files["client.ts"]!.includes(`  ${JSON.stringify(name)}`)) add("a property name is missing from the types", "-", name);
   }
 
   const base = /DEFAULT_BASE_URL = "([^"]*)"/.exec(g.files["client.ts"]!)?.[1];

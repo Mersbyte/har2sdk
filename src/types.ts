@@ -8,7 +8,8 @@
  * Two printers render the IR: TypeScript and JSON Schema (for OpenAPI 3.1).
  */
 import { dataKeysOf, isDataKey, mergeShapes, stringEnum, stringFormat, type Shape, type StringFormat } from "./infer.js";
-import { isAliasRecorded, isDataLike, isIdentity, isLabelOnly, isNamePart, isTainted, type Taint } from "./leak.js";
+import type { ValueForm } from "./keys.js";
+import { addDictionaryKeys, emptyTaint, isAliasRecorded, isDataLike, isDictionaryKey, isIdentity, isLabelOnly, isNamePart, isTainted, type Taint } from "./leak.js";
 import { isIdentifier, pascal, propertyKey, setOwn, singular, words } from "./words.js";
 
 export type TypeNode =
@@ -80,6 +81,14 @@ const GENERIC_CONTAINERS = new Set([
   "elements",
   "values",
 ]);
+
+function shapeForm(s: Shape): ValueForm {
+  const kinds = new Set<string>();
+  for (const k of ["string", "number", "boolean"] as const) if (s[k]) kinds.add(k);
+  if (s.array) kinds.add("list");
+  if (s.object || s.map) kinds.add("object");
+  return { kinds, fields: s.object ? [...s.object.props.keys()] : [] };
+}
 
 export class TypeRegistry {
   readonly types: NamedType[] = [];
@@ -174,6 +183,9 @@ export class TypeRegistry {
     // A key that is, character for character, a secret recorded under a token/password/key field, even when
     // it is the object's only key. (A key that merely shares a word with a recorded name keeps its property.)
     if (keys.some((k) => this.taint?.secrets.has(k.trim().toLowerCase()))) return true;
+    // Compound keys (`okilic#EUW`, `zkaya/home`, `05|32`) joined in the same way that hold values of the same shape,
+    // here or in another object of the capture, and that aren't made of naming words (`user.name`, `application/json`).
+    if (keys.some((k) => isDictionaryKey(this.taint, k)) || addDictionaryKeys(this.taint ?? emptyTaint(), [...obj.props].map(([k, p]) => [k, shapeForm(p)] as const))) return true;
     // A dictionary: 3+ keys whose values are all objects with the same fields, and at
     // least one of those keys is recorded as data elsewhere ({ okilic: {…}, mdemir: {…} }).
     if (keys.length >= 3) {

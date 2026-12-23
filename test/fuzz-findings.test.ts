@@ -1,12 +1,15 @@
 /** Bugs the round-trip fuzzer found (docs/FUZZ-PROGRESS.md), one describe block each, as small as the bug allows. */
 import { mkdtempSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { generateFromHar } from "../src/index.js";
 import { scanText } from "../src/leak.js";
+import { listenMock } from "../src/mock.js";
 import { entry, har } from "./helpers.js";
+import { rng } from "./roundtrip/rng.js";
 
 const B = "https://api.acme.test";
 const gen = (entries: ReturnType<typeof entry>[]) => generateFromHar(har(entries));
@@ -262,5 +265,115 @@ describe("RT-14 dictionaries keyed by a value with punctuation in it", () => {
     for (const name of ["items[0]", "items[1]"]) expect(form).toContain(`"${name}": string;`);
     const names = byId({ "@odata.type": "x", $ref: "y", "a.b": 1, "content-type": "z", thumb_200: "u" }).files["client.ts"]!;
     for (const name of ['"@odata.type"', "$ref", '"a.b"', '"content-type"', "thumb_200"]) expect(names).toContain(`${name}: `);
+  });
+});
+
+describe("RT-15 dictionaries keyed by a person or a slot joined with something else", () => {
+  type Value = object | number | string | boolean | null;
+  const get = (url: string, resBody: unknown) => entry({ url: `${B}/api/${url}`, resBody });
+  const mockGet = async (entries: ReturnType<typeof entry>[], path: string): Promise<string> => {
+    const r = gen(entries);
+    const server = await listenMock(r.model, r.exchanges, { port: 0 });
+    try {
+      return await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`)).text();
+    } finally {
+      server.close();
+    }
+  };
+  /** Every generated file of a capture that isn't refused. */
+  const written = (entries: ReturnType<typeof entry>[]) => {
+    const r = gen(entries);
+    expect(r.leaks).toEqual([]);
+    return Object.values(r.files).join("\n");
+  };
+  const PAIRS: [string, string][] = [
+    ["okilic#EUW", "zkaya#TR"],
+    ["okilic/work", "zkaya/home"],
+    ["o.kilic", "z.kaya"],
+    ["okilic[1]", "zkaya[2]"],
+    ["items[12][okilic]", "items[13][zkaya]"],
+    ["05|32", "06|33"],
+    // Not from the report: other joints, scripts, sigils, and names behind an ordinary word.
+    ["okilic→EUW", "zkaya→TR"],
+    ["okilic(1)", "zkaya(2)"],
+    ["@okilic", "@zkaya"],
+    ["李娜.work", "王芳.home"],
+    ["Ömer.Kılıç", "Zeynep.Kaya"],
+    ["user:okilic", "user:zkaya"],
+    ["jan.van.dam", "li.wei"],
+  ];
+  const VALUES: Value[] = [{ wins: 1 }, 3, "gold", true, [1, 2]];
+  const holds = (text: string, keys: string[]) => keys.some((k) => text.includes(k));
+
+  it("the keys are in no file, whatever the entries hold", () => {
+    for (const pair of PAIRS)
+      for (const v of VALUES) {
+        const body = Object.fromEntries(pair.map((k) => [k, v]));
+        const text = written([get("stats", body)]);
+        expect(holds(text, pair), JSON.stringify(body)).toBe(false);
+        expect(text).toContain("Record<string, ");
+      }
+  });
+  it("one key per answer: the samples together are the evidence", async () => {
+    for (const pair of PAIRS) {
+      const entries = pair.map((k) => get("stats", { [k]: { wins: 1 } }));
+      expect(holds(written(entries), pair), pair.join()).toBe(false);
+      const mock = await mockGet(entries, "/api/stats");
+      expect(holds(mock, pair), mock).toBe(false);
+    }
+  });
+  it("beside other fields: entries that are records, or keys without a single naming word", () => {
+    for (const pair of PAIRS) expect(holds(written([get("stats", { updated: "today", total: 2, ...Object.fromEntries(pair.map((k) => [k, { wins: 1 }])) })]), pair), pair.join()).toBe(false);
+    for (const pair of PAIRS.slice(0, 6).filter(([k]) => !k.startsWith("items["))) expect(holds(written([get("stats", { updated: "today", ...Object.fromEntries(pair.map((k) => [k, 3])) })]), pair), pair.join()).toBe(false);
+  });
+  it("the mock fakes the people and keeps the rest", async () => {
+    const mock = JSON.parse(await mockGet([get("stats", { "user:okilic": { wins: 1 }, "user:zkaya": { wins: 2 }, settings: { wins: 3 } })], "/api/stats")) as object;
+    expect(JSON.stringify(mock)).not.toMatch(/okilic|zkaya/);
+    expect(Object.keys(mock)).toEqual([expect.stringMatching(/^user:[a-z]{6}$/), expect.stringMatching(/^user:[a-z]{5}$/), "settings"]);
+  });
+  it("a request body and a tRPC input's superjson paths", () => {
+    expect(written([entry({ method: "POST", url: `${B}/api/scores`, reqBody: { "okilic#EUW": 1, "zkaya#TR": 2 }, resBody: { ok: true } })])).not.toMatch(/okilic|zkaya/);
+    const input = { json: { "okilic#EUW": { since: "2026-01-01T00:00:00.000Z" }, "zkaya#TR": { since: "2026-01-01T00:00:00.000Z" } }, meta: { values: { "okilic#EUW.since": ["Date"], "zkaya#TR.since": ["Date"] } } };
+    expect(written([entry({ method: "POST", url: `${B}/api/trpc/state.set`, reqBody: input, resBody: { result: { data: { json: { ok: true } } } } })])).not.toMatch(/okilic|zkaya/);
+  });
+  it("generated: random handles, joints and tags", () => {
+    const r = rng(15);
+    const handle = () => [1, 2, 3].map(() => r.chars(1, "bdghjkmnpvyz") + r.chars(1, "aeiou")).join("");
+    for (let i = 0; i < 150; i++) {
+      const [joint, tag, first] = [r.chars(1, "#/|.:@~+=,;!&*$%^?<>(){}\\→·"), r.chars(2, "ABCDEFGHKLMNPRSTU"), r.chance(0.5)];
+      const names = [handle(), handle(), handle()];
+      const value = VALUES[i % VALUES.length]!;
+      const body = Object.fromEntries(names.map((n) => [first ? n + joint + tag : tag + joint + n, value]));
+      expect(holds(written([get("stats", body)]), names), JSON.stringify(body)).toBe(false);
+    }
+  });
+
+  const RECORDS: string[][] = [
+    ["user.name", "user.email"],
+    ["user.name", "order.status", "page.size"],
+    ["application/json", "text/plain"],
+    ["application/vnd.acme.order+json", "image/svg+xml"],
+    ["items[0]", "items[1]"],
+    ["filter[status]", "filter[type]"],
+    ["http.request.method", "http.response.status_code"],
+    ["@type", "@id"],
+  ];
+  it("ordinary records keep their property names, also when all values are alike", () => {
+    for (const names of RECORDS)
+      for (const v of VALUES) {
+        const code = gen([get("details", Object.fromEntries(names.map((n) => [n, v])))]).files["client.ts"]!;
+        for (const n of names) expect(code, n).toContain(`  ${JSON.stringify(n)}`);
+      }
+  });
+  it("words that only this app uses: a record with other fields, or words the app has as property names", () => {
+    const names = ["zorgon.weight", "zorgon.height"];
+    const alike = { "zorgon.weight": 1, "zorgon.height": 2 };
+    for (const entries of [[get("details", { id: "a", open: true, ...alike })], [get("details", alike), get("list", { zorgon: { label: "x" }, open: true })]]) {
+      const code = gen(entries).files["client.ts"]!;
+      for (const n of names) expect(code).toContain(`  "${n}": number`);
+    }
+  });
+  it("a key that is one of the app's own routes doesn't get the capture refused", () => {
+    expect(gen([get("frobs/list", { ok: true }), get("menu", { "frobs/list": { open: true }, "zorgs/list": { open: true } })]).leaks).toEqual([]);
   });
 });

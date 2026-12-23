@@ -20,7 +20,7 @@ A mismatch is one of three things: a bug to fix, an open bug listed in `known.ts
 
 ## Bugs found in 0.7.0
 
-Counted over seeds 1 to 1000 of 0.7.0. Each has a small test in `test/fuzz-findings.test.ts`.
+Counted over seeds 1 to 1000 of 0.7.0. Each has a small test in `test/fuzz-findings.test.ts`. RT-15 is counted over the same seeds with RT-01 to RT-14 fixed.
 
 | Id | Bug | Seeds of 1000 | First seeds | Status |
 |---|---|---|---|---|
@@ -38,6 +38,9 @@ Counted over seeds 1 to 1000 of 0.7.0. Each has a small test in `test/fuzz-findi
 | RT-12 | A path word recorded as `c%2B%2B` is requested as `c++` | 11 | 15, 61, 216 | fixed |
 | RT-13 | `DELETE /files/report.pdf` is taken for a static file | 7 | 20, 36, 40 | fixed |
 | RT-14 | **Leak:** a dictionary keyed by ids such as `photo#2.png` became named properties in the generated files, unnoticed by the leak guard (0.6.20 too) | 0 | 13401 | fixed |
+| RT-15 | **Leak:** dictionary keys that join a person or a slot with something else (`okilic#EUW`, `zkaya/home`, `o.kilic`, `okilic[1]`, `05\|32`) became named properties, unnoticed by the leak guard. Reported by hand; the fuzzer had no such keys and makes them since | 510 | 1, 3, 4 | fixed |
+
+RT-15's check doesn't ask har2sdk what a key is. `keyRoutes` in `api.ts` makes up handles that are in the capture only as parts of dictionary keys (no file may contain one) and records whose names have a dot, a slash or brackets (`client.ts` must declare each), with values of the same shape in both.
 
 ## Refused captures
 
