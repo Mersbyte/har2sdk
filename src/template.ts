@@ -390,7 +390,7 @@ function mergeSiblings(input: Entry[], taint: Taint | undefined): Entry[] {
           echoed: new Set(group.flatMap((g) => [...g.echoed])),
           langs: new Set(group.flatMap((g) => [...g.langs])),
           hints: { ...Object.assign({}, ...group.map((g) => g.hints)), ...(verdict === "locale" ? { [i]: "locale" } : {}) },
-          suffixes: { ...group[0]!.suffixes },
+          suffixes: { ...group[0]!.suffixes, ...(verb ? { [i]: ":" + verb } : {}) },
           prefixes: { ...group[0]!.prefixes },
         };
         // An entry with that exact template may already exist (from pass 1).

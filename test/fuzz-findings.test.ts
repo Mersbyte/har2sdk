@@ -178,6 +178,11 @@ describe("RT-11 a custom method after an id that doesn't look like one", () => {
       expect(sent[0]!.url).toBe(`${B}/v1/orders/a%20b:cancel`);
     }
   });
+  it("stays in the path when only the siblings show that it is an id", () => {
+    const body = { subject: "x", total: 5, open: true };
+    const cancel = (id: string) => entry({ method: "POST", url: `${B}/v1/orders/${encodeURIComponent(id)}:cancel`, resBody: body });
+    expect(methods(gen(["naïve-café", "c++", "q&a"].map(cancel)))).toEqual(["POST /v1/orders/{orderId}:cancel"]);
+  });
   it("a word that isn't a known action stays inside the parameter: it can be a user name", () => {
     const r = gen([1, 2, 3].map((i) => entry({ method: "POST", url: `${B}/v1/orders/4821${i}:okilic`, resBody: { owner: "okilic" } })));
     expect(methods(r)).toEqual(["POST /v1/orders/{orderId}"]);
