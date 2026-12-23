@@ -26,14 +26,14 @@ Seeds are the first of 1000 that show the bug. Status: open until the pull reque
 |---|---|---|---|---|
 | RT-01 | `amount=2.50` or `version=1.0` in a query or form is typed `number`; the client sends `2.5`, `1` | 275 | 2, 4, 8 | open |
 | RT-02 | Query parameters named `items[0]` are dropped | 203 | 24, 28, 41 | open |
-| RT-03 | JSON the app sent as `text/plain` is sent as `application/json` | 151 | 10, 22, 27 | open |
-| RT-04 | JSON-RPC notifications are sent with an `id` | 81 | 3, 35, 39 | open |
-| RT-05 | `basicAuth` with a character outside Latin-1 throws before any request | 29 | 6, 23, 132 | open |
-| RT-06 | Calls to other origins hide the API's constant headers (`x-app-version`), which are then not sent | 38 | 30, 59, 87 | open |
-| RT-07 | An app that serves many GraphQL or RPC operations at one URL can get another origin as `baseUrl`: its own calls lose their credentials | 1 | 861 (and 3894) | open |
+| RT-03 | JSON the app sent as `text/plain` is sent as `application/json` | 151 | 10, 22, 27 | fixed |
+| RT-04 | JSON-RPC notifications are sent with an `id` | 81 | 3, 35, 39 | fixed |
+| RT-05 | `basicAuth` with a character outside Latin-1 throws before any request | 29 | 6, 23, 132 | fixed |
+| RT-06 | Calls to other origins hide the API's constant headers (`x-app-version`), which are then not sent | 38 | 30, 59, 87 | fixed |
+| RT-07 | An app that serves many GraphQL or RPC operations at one URL can get another origin as `baseUrl`: its own calls lose their credentials | 1 | 861 (and 3894) | fixed |
 | RT-08 | A capture is refused because the client's own words `username` and `password` are also recorded values | 12 | 170, 231, 239 | open |
 | RT-09 | Without `_resourceType` (only Chromium writes it), GET calls answered with text, CSV or a file are taken for page noise | 67 | 32, 37, 39 | open |
-| RT-10 | An API key in the query is a required parameter of every method, although the `apiKey` option sends it | 72 | 10, 19, 32 | open |
+| RT-10 | An API key in the query is a required parameter of every method, although the `apiKey` option sends it | 72 | 10, 19, 32 | fixed |
 | RT-11 | `:cancel` after some ids becomes part of the parameter and is sent as `%3Acancel` | 5 | 300, 763, 874 | open |
 | RT-12 | A path word recorded as `c%2B%2B` is requested as `c++` | 11 | 15, 61, 216 | open |
 | RT-13 | `DELETE /files/report.pdf` is taken for a static file | 7 | 20, 36, 40 | open |

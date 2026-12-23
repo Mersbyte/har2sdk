@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `test/fuzz-findings.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
+
+- `basicAuth` with a character outside Latin-1 (`şifre`) threw `InvalidCharacterError` before any request. The pair is now encoded as UTF-8 (RFC 7617). (RT-05)
+- JSON-RPC notifications were sent with an `id`, so the server took them for calls. A method only ever recorded without an `id` is now sent without one. (RT-04)
+- An app that serves many GraphQL or RPC operations at one URL could get another origin as `baseUrl`, since the URL counted as one endpoint. Each operation counts now, as each is a method. (RT-07)
+- An API key in the query (`?api_key=…`) was a required parameter of every method, although the `apiKey` option sends it. It is optional now, except on another origin that uses a key of its own. (RT-10)
+- Constant headers of the API (`x-app-version`) were not sent when the page also called other origins often: those calls counted against them. Only calls to `baseUrl` count now. (RT-06)
+- A JSON body the app sent as `text/plain` was sent as `application/json`, which a server can reject and which makes a browser send a CORS preflight the app never needed. It is sent as recorded now, in `openapi.json` too. (RT-03)
+
 ## 0.7.0
 
 **Regenerated clients can need changes:** GraphQL, JSON-RPC and tRPC methods whose calls had query parameters now take `params` first, and a custom method such as `:cancel` is a method of its own.

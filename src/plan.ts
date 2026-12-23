@@ -353,9 +353,13 @@ const OBJECT_MEMBERS = new Set(Object.getOwnPropertyNames(Object.prototype));
  * The structured-syntax JSON media type a request body was sent with ("application/vnd.api+json",
  * "application/merge-patch+json"), if it isn't plain JSON: servers of such APIs answer 415 to `application/json`.
  * Only a media type made of the characters RFC 6838 allows, without parameters, is kept.
+ * `text/plain`, as a script sends JSON without naming a type, is kept too.
  */
 export function jsonMediaType(mime: string): string | undefined {
   const m = mime.split(";")[0]!.trim().toLowerCase();
+  // JSON sent as text (`fetch(url, { body: JSON.stringify(…) })` without a header, sendBeacon): a "simple" request the
+  // server may accept without a CORS preflight.
+  if (m === "text/plain") return "text/plain;charset=UTF-8";
   // AWS's JSON protocol names its version in the type and answers other types with an error.
   return /^application\/([a-z0-9][a-z0-9!#$&^_.-]{0,100}\+json|x-amz-json-1\.[01])$/.test(m) ? m : undefined;
 }

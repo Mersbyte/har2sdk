@@ -348,8 +348,9 @@ describe("H6 a JSON body is sent with the media type the app used", () => {
     expect(Object.keys(spec.paths["/api/v1/articles"].post.requestBody.content)).toEqual(["application/vnd.api+json"]);
   });
 
-  it("plain JSON, JSON sent as text/plain, and media types with odd characters stay application/json", async () => {
-    for (const mime of ["application/json; charset=utf-8", "text/plain", "application/x-evil\r\nx-injected: 1+json", "text/json"]) {
+  // JSON sent as text/plain is sent the same way since RT-03 (fuzz-findings.test.ts).
+  it("plain JSON and media types with odd characters stay application/json", async () => {
+    for (const mime of ["application/json; charset=utf-8", "application/x-evil\r\nx-injected: 1+json", "text/json"]) {
       const r = generate(har([entry({ method: "POST", url: `${O}/api/v1/notes`, reqMime: mime, reqBody: { text: "a" }, resBody: { id: 1 } })]));
       const mod = await load(r.files["client.ts"]!);
       const { calls, fetch } = recorder();

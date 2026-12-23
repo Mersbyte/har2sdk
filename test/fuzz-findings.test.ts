@@ -1,0 +1,116 @@
+/** Bugs the round-trip fuzzer found (docs/FUZZ-PROGRESS.md), one describe block each, as small as the bug allows. */
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+import { generateFromHar } from "../src/index.js";
+import { entry, har } from "./helpers.js";
+
+const B = "https://api.acme.test";
+const gen = (entries: ReturnType<typeof entry>[]) => generateFromHar(har(entries));
+
+/** The generated client with a fetch that keeps each request, as the platform would send it, and always answers `{}`. */
+async function load(r: ReturnType<typeof gen>, options: Record<string, unknown> = {}) {
+  const file = join(mkdtempSync(join(tmpdir(), "h2s-rt-")), "client.ts");
+  writeFileSync(file, r.files["client.ts"]!);
+  const mod: any = await import(/* @vite-ignore */ pathToFileURL(file).href);
+  const sent: { method: string; url: string; headers: Headers; body: string }[] = [];
+  const client = new mod[r.plan.clientName]({
+    ...options,
+    fetch: async (url: URL, init: RequestInit) => {
+      const req = new Request(url, init);
+      sent.push({ method: req.method, url: req.url, headers: req.headers, body: await req.text() });
+      return new Response("{}", { headers: { "content-type": "application/json" } });
+    },
+  });
+  return { client, sent };
+}
+const methods = (r: ReturnType<typeof gen>) => r.plan.ops.map((o) => o.ep.id).sort();
+
+describe("RT-05 basicAuth outside Latin-1", () => {
+  it("is sent as UTF-8 (RFC 7617)", async () => {
+    const basic = (s: string) => "Basic " + Buffer.from(s).toString("base64");
+    const r = gen([entry({ url: `${B}/api/items`, reqHeaders: { authorization: basic("robot:swordfish-22-x") }, resBody: [] })]);
+    for (const [username, password] of [["ayşe", "şifre€1"], ["jo", "plain"]] as const) {
+      const { client, sent } = await load(r, { basicAuth: { username, password } });
+      await client.listItems();
+      expect(sent[0]!.headers.get("authorization")).toBe(basic(`${username}:${password}`));
+    }
+  });
+});
+
+describe("RT-04 JSON-RPC notifications", () => {
+  const rpc = (method: string, id?: number) =>
+    entry({ method: "POST", url: `${B}/rpc`, reqBody: { jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, params: { room: "main" } }, ...(id === undefined ? { status: 204 } : { resBody: { jsonrpc: "2.0", id, result: {} } }) });
+  it("are sent without an id; other calls keep theirs", async () => {
+    const { client, sent } = await load(gen([rpc("typing.start"), rpc("room.join", 1), rpc("room.sync"), rpc("room.sync", 2)]));
+    await client.typingStart({ room: "ops" });
+    expect(JSON.parse(sent[0]!.body)).toEqual({ jsonrpc: "2.0", method: "typing.start", params: { room: "ops" } });
+    await client.roomJoin({ room: "ops" });
+    expect(JSON.parse(sent[1]!.body)).toHaveProperty("id");
+    // Recorded both ways: the caller may need the answer.
+    await client.roomSync({ room: "ops" });
+    expect(JSON.parse(sent[2]!.body)).toHaveProperty("id");
+  });
+});
+
+describe("RT-07 baseUrl of an app that uses GraphQL or RPC", () => {
+  const auth = { reqHeaders: { authorization: "Bearer kT9xQ2mV7bLp4RzW8sNd" } };
+  const files = ["files", "folders", "shares"].map((p) => entry({ url: `https://files.acme.test/v1/${p}`, ...auth, resBody: [] }));
+  const names = ["Cart", "Orders", "Profile", "Search", "Settings"];
+  it("counts each operation at one URL, as each is a method", () => {
+    const gql = names.map((n) => entry({ method: "POST", url: `${B}/graphql`, ...auth, reqBody: { operationName: n, query: `query ${n} { ${n.toLowerCase()} { total } }` }, resBody: { data: {} } }));
+    expect(gen([...files, ...gql]).model.primaryOrigin).toBe(B);
+    const rpc = names.map((n, id) => entry({ method: "POST", url: `${B}/rpc`, ...auth, reqBody: { jsonrpc: "2.0", id, method: `${n}.get` }, resBody: { jsonrpc: "2.0", id, result: {} } }));
+    expect(gen([...files, ...rpc]).model.primaryOrigin).toBe(B);
+  });
+  it("one operation repeated is still one", () => {
+    const poll = names.map(() => entry({ method: "POST", url: `${B}/graphql`, ...auth, reqBody: { operationName: "Poll", query: "query Poll { poll { total } }" }, resBody: { data: {} } }));
+    expect(gen([...files, ...poll]).model.primaryOrigin).toBe("https://files.acme.test");
+  });
+});
+
+describe("RT-10 an API key in the query", () => {
+  const key = "kT9xQ2mV7bLp4RzW8sNdaa77";
+  const calls = (origin: string, p: string, k = key) => [1, 2, 3].map((page) => entry({ url: `${origin}/api/${p}?page=${page}&api_key=${k}`, resBody: [] }));
+  const required = (r: ReturnType<typeof gen>, path: string) => r.plan.ops.find((o) => o.ep.path === path)!.queryParams.filter((q) => q.required).map((q) => q.wire);
+  it("comes from the apiKey option: no method requires it", async () => {
+    const r = gen([...calls(B, "items"), ...calls(B, "orders")]);
+    expect(required(r, "/api/items")).toEqual(["page"]);
+    const { client, sent } = await load(r, { apiKey: "mine" });
+    await client.listItems({ page: 2 });
+    expect(new URL(sent[0]!.url).searchParams.getAll("api_key")).toEqual(["mine"]);
+  });
+  it("another origin's own key stays required: the option isn't sent there", () => {
+    const r = gen([...calls(B, "items"), ...calls(B, "orders"), ...calls("https://maps.vendor.example", "tiles", "Zq8WmR3tYv6HcJ2nXs5Pbb44")]);
+    expect(required(r, "/api/items")).toEqual(["page"]);
+    expect(required(r, "/api/tiles")).toEqual(["api_key", "page"]);
+  });
+});
+
+describe("RT-06 constant headers next to calls to other origins", () => {
+  it("are sent to the API, and never to the other origin", async () => {
+    const headers = { "x-app-version": "2.14.0" };
+    const vendor = Array.from({ length: 8 }, (_, i) => entry({ url: `https://rates.vendor.example/v1/rates?page=${i}`, resBody: { rate: 1.5 } }));
+    const own = ["items", "orders", "carts"].map((p) => entry({ url: `${B}/api/${p}`, reqHeaders: { ...headers, authorization: "Bearer kT9xQ2mV7bLp4RzW8sNd" }, resBody: [] }));
+    const { client, sent } = await load(gen([...own, ...vendor]));
+    await client.listItems();
+    expect(sent[0]!.headers.get("x-app-version")).toBe("2.14.0");
+    await client.listRates({ page: 1 });
+    expect(sent[1]!.url).toContain("vendor.example");
+    expect(sent[1]!.headers.has("x-app-version")).toBe(false);
+  });
+});
+
+describe("RT-03 JSON the app sent as text/plain", () => {
+  it("is sent as text/plain, in the client and the spec", async () => {
+    // `fetch(url, { method: "POST", body: JSON.stringify(…) })` without a content type.
+    const r = gen([entry({ method: "POST", url: `${B}/api/notes`, reqMime: "text/plain;charset=UTF-8", reqBody: { text: "a" }, resBody: { id: 1 } })]);
+    const { client, sent } = await load(r);
+    await client.createNote({ text: "b" });
+    expect(sent[0]!.headers.get("content-type")).toBe("text/plain;charset=UTF-8");
+    expect(sent[0]!.body).toBe('{"text":"b"}');
+    expect(Object.keys(JSON.parse(r.files["openapi.json"]!).paths["/api/notes"].post.requestBody.content)).toEqual(["text/plain;charset=UTF-8"]);
+  });
+});

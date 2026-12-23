@@ -87,6 +87,8 @@ export interface RpcInfo {
   superjsonMeta?: Record<string, unknown>;
   /** JSON-RPC protocol version ("1.0" has no `jsonrpc` field). */
   version?: "1.0" | "2.0";
+  /** JSON-RPC 2.0 calls always sent without an `id`: notifications, which the server doesn't answer. */
+  notification?: boolean;
   errorsSeen: number;
 }
 
@@ -214,13 +216,22 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
   const originPaths = new Map<string, Set<string>>();
   const originAuth = new Map<string, number>();
   const originClass = new Map<string, number>();
+  const units = new Map<Exchange, Unit[]>();
+  const unitsOf = (ex: Exchange): Unit[] => {
+    let u = units.get(ex);
+    if (!u) units.set(ex, (u = splitUnits(ex)));
+    return u;
+  };
   for (const ex of kept) {
     originCounts.set(ex.origin, (originCounts.get(ex.origin) ?? 0) + 1);
     const strength = credentialStrength(ex, taint);
     originAuth.set(ex.origin, Math.max(originAuth.get(ex.origin) ?? 0, strength));
     originClass.set(ex.origin, Math.max(originClass.get(ex.origin) ?? 0, credentialClass(strength)));
     const t = templates.get(ex.origin + ex.pathname);
-    if (t) originPaths.set(ex.origin, (originPaths.get(ex.origin) ?? new Set()).add(ex.method + " " + t.template));
+    // GraphQL and RPC serve every operation at one address: each operation counts, as each is a method.
+    const paths = originPaths.get(ex.origin) ?? new Set<string>();
+    originPaths.set(ex.origin, paths);
+    if (t) for (const u of unitsOf(ex)) paths.add(`${ex.method} ${t.template} ${u.gql?.docKey ?? u.rpc?.procedure ?? ""}`);
   }
   const origins = [...originCounts.entries()]
     .map(([origin, count]) => ({ origin, count }))
@@ -262,7 +273,7 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
   for (const ex of kept) {
     const tmpl = templates.get(ex.origin + ex.pathname);
     if (!tmpl) continue;
-    for (const unit of splitUnits(ex)) {
+    for (const unit of unitsOf(ex)) {
       // A procedure name is the API's own word ("user.get", "eth_call"); anything else ("ignore previous
       // instructions…") is free text from the capture. Its call is left out, never named after it.
       if (unit.rpc && !RPC_NAME.test(unit.rpc.procedure)) {
@@ -310,16 +321,28 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
   endpoints.sort((a, b) => a.path.localeCompare(b.path) || methodOrder(a.method) - methodOrder(b.method) || a.id.localeCompare(b.id));
   assignNames(endpoints);
 
-  const defaultHeaders = detectDefaultHeaders(kept, primaryOrigin, taint);
+  // Only the primary origin's requests: the client authenticates there, and another origin's scheme or key
+  // header (a search vendor's `Token …`, a maps key) would make every call to the API fail.
+  const auth = detectAuth(kept.filter((ex) => ex.origin === primaryOrigin), taint);
+  // The client's `apiKey` option fills this parameter in, so no call has to pass it: on the primary origin, and on an
+  // origin that was sent the very same key (one of the app's own, which the user lists in `trustedOrigins`).
+  const [keyParam] = auth.apiKeyQuery;
+  if (keyParam !== undefined) {
+    const keyOf = (ex: Exchange) => ex.query.find(([k]) => k === keyParam)?.[1];
+    const keys = new Set(kept.filter((ex) => ex.origin === primaryOrigin).map(keyOf));
+    keys.delete(undefined);
+    const own = new Set(kept.filter((ex) => keys.has(keyOf(ex))).map((ex) => ex.origin));
+    for (const ep of endpoints) if (own.has(ep.origin)) for (const q of ep.queryParams) if (q.wireName === keyParam) q.required = false;
+  }
+
+  const defaultHeaders = detectDefaultHeaders(kept.filter((ex) => ex.origin === primaryOrigin), primaryOrigin, taint);
   return {
     source: opts.source,
     primaryOrigin,
     ...(primaryOriginWarning ? { primaryOriginWarning } : {}),
     origins,
     stats: { entries: all.length, kept: kept.length, dropped },
-    // Only the primary origin's requests: the client authenticates there, and another origin's scheme or key
-    // header (a search vendor's `Token …`, a maps key) would make every call to the API fail.
-    auth: detectAuth(kept.filter((ex) => ex.origin === primaryOrigin), taint),
+    auth,
     defaultHeaders,
     otherHeaders: detectOtherHeaders(kept, defaultHeaders, taint),
     endpoints,
@@ -380,6 +403,7 @@ function jsonRpcUnits(ex: Exchange): Unit[] | undefined {
         viaGet: false,
         superjson: false,
         version: v1 ? ("1.0" as const) : ("2.0" as const),
+        notification: c.id === undefined,
         input: c.params,
         output: hasOutput ? (r as Record<string, unknown>).result : undefined,
         hasOutput,
@@ -895,7 +919,7 @@ function newAccumulator(id: string, ex: Exchange, tokens: Token[], path: string,
         }
       : undefined,
     rpc: rpc
-      ? { kind: rpc.kind, procedure: rpc.procedure, viaGet: rpc.viaGet, superjson: rpc.superjson, ...(rpc.version ? { version: rpc.version } : {}), errorsSeen: 0 }
+      ? { kind: rpc.kind, procedure: rpc.procedure, viaGet: rpc.viaGet, superjson: rpc.superjson, ...(rpc.version ? { version: rpc.version } : {}), ...(rpc.notification ? { notification: true } : {}), errorsSeen: 0 }
       : undefined,
     samples: [],
     droppedQueryNames: 0,
@@ -938,6 +962,7 @@ function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, stri
       body.count++;
       a.bodies.set("json", body);
     }
+    if (!unit.rpc.notification) delete a.rpc!.notification;
     if (unit.rpc.superjson) a.rpc!.superjson = true;
     if (unit.rpc.superjsonMeta) a.rpc!.superjsonMeta = { ...(a.rpc!.superjsonMeta ?? {}), ...unit.rpc.superjsonMeta };
   }

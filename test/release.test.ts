@@ -10,8 +10,9 @@ describe("release", () => {
   it("the generator's VERSION is package.json's version", () => {
     expect(VERSION).toBe(pkg.version);
   });
-  it("CHANGELOG.md starts with that version", () => {
-    expect(readFileSync(join(ROOT, "CHANGELOG.md"), "utf8")).toMatch(new RegExp(`^# Changelog\\r?\\n\\r?\\n## ${pkg.version.replace(/\./g, "\\.")}\\b`));
+  // Changes merged before the next version is chosen are under "Unreleased"; the version still has to be the next heading.
+  it("CHANGELOG.md starts with that version, after unreleased changes", () => {
+    expect(readFileSync(join(ROOT, "CHANGELOG.md"), "utf8")).toMatch(new RegExp(`^# Changelog\\r?\\n\\r?\\n(?:## Unreleased\\r?\\n(?:(?!## ).*\\r?\\n)*)?## ${pkg.version.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}\\b`));
   });
   it("the README links only to files that exist", async () => {
     const { existsSync } = await import("node:fs");
