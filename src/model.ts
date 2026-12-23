@@ -216,13 +216,22 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
   const originPaths = new Map<string, Set<string>>();
   const originAuth = new Map<string, number>();
   const originClass = new Map<string, number>();
+  const units = new Map<Exchange, Unit[]>();
+  const unitsOf = (ex: Exchange): Unit[] => {
+    let u = units.get(ex);
+    if (!u) units.set(ex, (u = splitUnits(ex)));
+    return u;
+  };
   for (const ex of kept) {
     originCounts.set(ex.origin, (originCounts.get(ex.origin) ?? 0) + 1);
     const strength = credentialStrength(ex, taint);
     originAuth.set(ex.origin, Math.max(originAuth.get(ex.origin) ?? 0, strength));
     originClass.set(ex.origin, Math.max(originClass.get(ex.origin) ?? 0, credentialClass(strength)));
     const t = templates.get(ex.origin + ex.pathname);
-    if (t) originPaths.set(ex.origin, (originPaths.get(ex.origin) ?? new Set()).add(ex.method + " " + t.template));
+    // GraphQL and RPC serve every operation at one address: each operation counts, as each is a method.
+    const paths = originPaths.get(ex.origin) ?? new Set<string>();
+    originPaths.set(ex.origin, paths);
+    if (t) for (const u of unitsOf(ex)) paths.add(`${ex.method} ${t.template} ${u.gql?.docKey ?? u.rpc?.procedure ?? ""}`);
   }
   const origins = [...originCounts.entries()]
     .map(([origin, count]) => ({ origin, count }))
@@ -264,7 +273,7 @@ export function analyzeExchanges(all: Exchange[], opts: AnalyzeOptions = {}): Ap
   for (const ex of kept) {
     const tmpl = templates.get(ex.origin + ex.pathname);
     if (!tmpl) continue;
-    for (const unit of splitUnits(ex)) {
+    for (const unit of unitsOf(ex)) {
       // A procedure name is the API's own word ("user.get", "eth_call"); anything else ("ignore previous
       // instructions…") is free text from the capture. Its call is left out, never named after it.
       if (unit.rpc && !RPC_NAME.test(unit.rpc.procedure)) {

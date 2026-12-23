@@ -54,3 +54,19 @@ describe("RT-04 JSON-RPC notifications", () => {
     expect(JSON.parse(sent[2]!.body)).toHaveProperty("id");
   });
 });
+
+describe("RT-07 baseUrl of an app that uses GraphQL or RPC", () => {
+  const auth = { reqHeaders: { authorization: "Bearer kT9xQ2mV7bLp4RzW8sNd" } };
+  const files = ["files", "folders", "shares"].map((p) => entry({ url: `https://files.acme.test/v1/${p}`, ...auth, resBody: [] }));
+  const names = ["Cart", "Orders", "Profile", "Search", "Settings"];
+  it("counts each operation at one URL, as each is a method", () => {
+    const gql = names.map((n) => entry({ method: "POST", url: `${B}/graphql`, ...auth, reqBody: { operationName: n, query: `query ${n} { ${n.toLowerCase()} { total } }` }, resBody: { data: {} } }));
+    expect(gen([...files, ...gql]).model.primaryOrigin).toBe(B);
+    const rpc = names.map((n, id) => entry({ method: "POST", url: `${B}/rpc`, ...auth, reqBody: { jsonrpc: "2.0", id, method: `${n}.get` }, resBody: { jsonrpc: "2.0", id, result: {} } }));
+    expect(gen([...files, ...rpc]).model.primaryOrigin).toBe(B);
+  });
+  it("one operation repeated is still one", () => {
+    const poll = names.map(() => entry({ method: "POST", url: `${B}/graphql`, ...auth, reqBody: { operationName: "Poll", query: "query Poll { poll { total } }" }, resBody: { data: {} } }));
+    expect(gen([...files, ...poll]).model.primaryOrigin).toBe("https://files.acme.test");
+  });
+});

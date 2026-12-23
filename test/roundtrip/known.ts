@@ -38,12 +38,6 @@ export const KNOWN: KnownBug[] = [
     match: (m) => m.kind === "request content-type" && JSON_AS_TEXT.test(m.detail),
   },
   {
-    id: "RT-07",
-    title: "another origin takes `baseUrl` when GraphQL or RPC serves many operations at one URL",
-    // The API's own calls then go out without the headers, key and credentials meant for `baseUrl`.
-    match: (m, r) => m.kind === "baseUrl is another origin" || (r.mismatches.some((x) => x.kind === "baseUrl is another origin") && /^request (header|query)/.test(m.kind) && /sent (nothing|\[\])$/.test(m.detail)),
-  },
-  {
     id: "RT-06",
     title: "calls to other origins hide the API's constant headers, which are then not sent",
     match: (m, r) => r.multiOrigin && /^request header x-(app-version|client-name|requested-with)$/.test(m.kind) && m.detail.endsWith("sent nothing"),
