@@ -270,9 +270,10 @@ npm install
 npm test               # builds, then runs unit, review, browser-fixture, MCP and end-to-end tests
 npm run demo:record    # re-record examples/demo-shop/acme-shop.har with Playwright (see examples/demo-shop)
 HAR2SDK_FUZZ_SEEDS=1000 npx vitest run test/privacy-fuzz.test.ts   # the long privacy run
+HAR2SDK_ROUNDTRIP_SEEDS=1000 npx vitest run test/roundtrip.test.ts   # the long round-trip run (docs/FUZZ-PROGRESS.md)
 ```
 
-The suites type-check generated SDKs under `--strict`, run them against the mock server and stubbed `fetch`, validate `openapi.json` against the official OpenAPI 3.1 schema (a recorded status outside 100–599 is written as `default`), and run the generated privacy test.
+The suites type-check generated SDKs under `--strict`, run them against the mock server and stubbed `fetch`, validate `openapi.json` against the official OpenAPI 3.1 schema (a recorded status outside 100–599 is written as `default`), and run the generated privacy test. The round-trip test makes up random APIs, records them, and checks that the generated client sends the same requests again; its open findings are in [docs/FUZZ-PROGRESS.md](docs/FUZZ-PROGRESS.md).
 
 har2sdk is an independent open-source project and is not affiliated with Anthropic; "Claude" refers to the assistant you may use with it.
 

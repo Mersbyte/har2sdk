@@ -7,6 +7,7 @@ har2sdk turns a browser HAR capture into a typed, zero-dependency TypeScript cli
 - `npm install`
 - `npm test`: build (tsc) + vitest. Every test must pass before a commit.
 - `HAR2SDK_FUZZ_SEEDS=1000 npx vitest run test/privacy-fuzz.test.ts`: the long privacy run. Run it after any change to `leak.ts`, `redact.ts`, `template.ts`, `infer.ts`, `types.ts` or `mock.ts`.
+- `HAR2SDK_ROUNDTRIP_SEEDS=1000 npx vitest run test/roundtrip.test.ts`: the long round-trip run (random APIs → HAR → client → the same requests?). Run it after a change to what the client sends or returns. `docs/FUZZ-PROGRESS.md` explains it and lists open bugs.
 - `node dist/cli.js examples/demo-shop/acme-shop.har -o /tmp/out`: the demo end to end.
 
 While working, run only the tests for the code you changed, and `npm test` once before the commit. The long privacy run stays required for the files listed above. Don't fix unrelated problems you notice: list them at the end.
