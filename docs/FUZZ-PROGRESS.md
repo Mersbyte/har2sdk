@@ -40,7 +40,7 @@ Counted over seeds 1 to 1000 of 0.7.0. Each has a small test in `test/fuzz-findi
 | RT-14 | **Leak:** a dictionary keyed by ids such as `photo#2.png` became named properties in the generated files, unnoticed by the leak guard (0.6.20 too) | 0 | 13401 | fixed |
 | RT-15 | **Leak:** dictionary keys that join a person or a slot with something else (`okilic#EUW`, `zkaya/home`, `o.kilic`, `okilic[1]`, `05\|32`) became named properties, unnoticed by the leak guard. Reported by hand; the fuzzer had no such keys and makes them since | 510 | 1, 3, 4 | fixed |
 
-RT-15's check doesn't ask har2sdk what a key is. `keyRoutes` in `api.ts` makes up handles that are in the capture only as parts of dictionary keys (no file may contain one) and records whose names have a dot, a slash or brackets (`client.ts` must declare each), with values of the same shape in both.
+RT-15's check doesn't ask har2sdk what a key is. `keyRoutes` in `api.ts` makes up handles that are in the capture only as parts of dictionary keys (no file may contain one) and records whose names have a dot, a slash or brackets (`client.ts` must declare each), with values of the same shape in both. `namespaceRoutes` adds the hard cases: handles behind a shared prefix or sigil (`user.…`, `$…`, `xs:…`), names a specification defines (`$ref`, `xs:int`), and dotted names of made-up words that another record of the API has as plain property names.
 
 ## Refused captures
 

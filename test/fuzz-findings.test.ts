@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { generateFromHar } from "../src/index.js";
-import { scanText } from "../src/leak.js";
+import { loadHar } from "../src/har.js";
+import { collectTaint, scanText } from "../src/leak.js";
 import { listenMock } from "../src/mock.js";
 import { entry, har } from "./helpers.js";
 import { rng } from "./roundtrip/rng.js";
@@ -373,7 +374,69 @@ describe("RT-15 dictionaries keyed by a person or a slot joined with something e
       for (const n of names) expect(code).toContain(`  "${n}": number`);
     }
   });
+  it("names a specification defines keep their properties; a person behind the same sigil or prefix doesn't", () => {
+    const standard: string[][] = [["$ref", "$id"], ["$schema", "$defs", "$dynamicRef"], ["xs:string", "xs:int"], ["xsd:element", "xsd:base64Binary"], ["@context", "@vocab"], ["video/mp4", "image/png"], ["application/x-amz-json-1.1", "application/json"]];
+    const declares = (body: object, name: string) => {
+      const code = gen([get("details", body)]).files["client.ts"]!;
+      return [name, JSON.stringify(name)].some((n) => code.includes(`\n  ${n}: `));
+    };
+    for (const names of standard) for (const v of VALUES) for (const n of names) expect(declares(Object.fromEntries(names.map((k) => [k, v])), n), n).toBe(true);
+    // `$ref` beside `$okilic` proves nothing about `$okilic`, and neither does a prefix that both keys share.
+    const people: string[][] = [["$okilic", "$zkaya"], ["$ref", "$okilic"], ["xs:okilic", "xs:zkaya"], ["xs:string", "xs:okilic"], ["@id", "@okilic"], ["image/okilic", "image/zkaya"], ["video/mp4", "video/okilic77"], ["application/vnd.okilic.v3+json", "application/vnd.zkaya.v3+json"], ["user.okilic", "user.zkaya"], ["user.name", "user.okilic"], ["okilic.name", "okilic.email"]];
+    for (const keys of people) for (const v of VALUES) expect(written([get("stats", Object.fromEntries(keys.map((k) => [k, v])))]), keys.join()).not.toMatch(/okilic|zkaya/);
+  });
+  it("documented cost: a namespace with a word nothing vouches for reads like `user.okilic`, `user.zkaya`", () => {
+    const features = { "feature.darkMode": true, "feature.beta": false };
+    for (const body of [{ "spring.datasource.url": "a", "spring.jpa.show": "b" }, features]) expect(gen([get("details", body)]).files["client.ts"]).toMatch(/Record<string, (string|boolean)>;/);
+    // The same names beside a value of another type, or with the word used as a property name elsewhere.
+    expect(gen([get("details", { count: 2, ...features })]).files["client.ts"]).toContain('  "feature.beta": boolean');
+    expect(gen([get("details", features), get("releases", { beta: "2.0", open: 3 })]).files["client.ts"]).toContain('  "feature.beta": boolean');
+  });
   it("a key that is one of the app's own routes doesn't get the capture refused", () => {
     expect(gen([get("frobs/list", { ok: true }), get("menu", { "frobs/list": { open: true }, "zorgs/list": { open: true } })]).leaks).toEqual([]);
   });
+});
+
+describe("0.8.0 final check: what RT-14 and RT-15 broke", () => {
+  const day = "2026-01-01T00:00:00.000Z";
+  const trpc = (json: object, values: object) => entry({ method: "POST", url: `${B}/api/trpc/state.set`, reqBody: { json, meta: { values } }, resBody: { result: { data: { json: { ok: true } } } } });
+  it("superjson paths with words har2sdk doesn't know don't get the capture refused", () => {
+    const r = gen([trpc({ zorgon: { since: day, until: day } }, { "zorgon.since": ["Date"], "zorgon.until": ["Date"] })]);
+    expect(r.leaks).toEqual([]);
+    expect(r.files["client.ts"]).toContain(JSON.stringify({ "zorgon.since": ["Date"], "zorgon.until": ["Date"] }));
+  });
+  it("`meta.values` that are no paths into `json` stay evidence", () => {
+    const r = gen([entry({ url: `${B}/api/a`, resBody: { json: { a: 1 }, meta: { values: { "okilic#EUW": 3, "zkaya#TR1": 5 } } } })]);
+    expect([...r.plan.model.taint!.dictionaryKeys]).toEqual(["okilic#euw", "zkaya#tr1"]);
+    expect(Object.values(r.files).join()).not.toMatch(/okilic|zkaya/);
+  });
+  it("a property with a dot in its name keeps its superjson annotation, a dictionary's key loses it", () => {
+    const path = "zorgon\\.since";
+    expect(gen([trpc({ "zorgon.since": day, count: 3 }, { [path]: ["Date"] })]).files["client.ts"]).toContain(JSON.stringify({ [path]: ["Date"] }));
+    const keys = gen([trpc({ seen: { "o.kilic": day, "z.kaya": day }, since: day }, { "seen.o\\.kilic": ["Date"], "seen.z\\.kaya": ["Date"], since: ["Date"] })]);
+    expect(keys.leaks).toEqual([]);
+    expect(keys.files["client.ts"]).toContain(JSON.stringify({ since: ["Date"] }));
+    expect(keys.files["client.ts"]).not.toMatch(/kilic|kaya/);
+  });
+  it("a query parameter named like a dictionary's key is left out with a warning, not refused", () => {
+    const r = gen([entry({ url: `${B}/api/facets`, resBody: { "zorgon.blip": 3, "zorgon.blop": 5 } }), entry({ url: `${B}/api/find?zorgon.blip=1&page=2`, resBody: { ok: true } })]);
+    expect(r.leaks).toEqual([]);
+    expect(r.warnings.join()).toContain("Left out query parameters");
+    expect(Object.values(r.files).join()).not.toContain("zorgon");
+    expect(r.files["client.ts"]).toContain("page");
+  });
+  it("a dictionary keyed by JSON-RPC methods the app calls doesn't get the capture refused", () => {
+    const call = (id: number) => ({ jsonrpc: "2.0", id, method: "zorgon.frob", params: { a: 1 } });
+    const answer = (id: number) => ({ jsonrpc: "2.0", id, result: { ok: true } });
+    const rights = entry({ url: `${B}/api/rights`, resBody: { "zorgon.read": true, "zorgon.frob": true } });
+    expect(gen([rights, entry({ method: "POST", url: `${B}/rpc`, reqBody: call(1), resBody: answer(1) })]).leaks).toEqual([]);
+    expect(gen([rights, entry({ method: "POST", url: `${B}/rpc`, reqBody: [call(1), call(2)], resBody: [answer(1), answer(2)] })]).leaks).toEqual([]);
+  });
+  it("many samples with ever-new keys under a compound key are read in linear time", () => {
+    const word = (n: number) => "k" + n.toString(26).replace(/\d/g, (d) => "qrstuvwxyz"[Number(d)]!);
+    const rows = Array.from({ length: 2000 }, (_, i) => ({ id: 1, "okilic#EUW": Object.fromEntries(Array.from({ length: 60 }, (_, j) => [word(i * 60 + j), 1])) }));
+    const start = Date.now();
+    collectTaint(loadHar(har([entry({ url: `${B}/api/rows`, resBody: rows })])));
+    expect(Date.now() - start).toBeLessThan(3000);
+  }, 60_000);
 });

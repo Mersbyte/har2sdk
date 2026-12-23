@@ -7,7 +7,7 @@ import type { Endpoint } from "./model.js";
 import { printTs, printTsInterface, type TypeNode } from "./types.js";
 import { propertyKey } from "./words.js";
 
-export const VERSION = "0.7.0";
+export const VERSION = "0.8.0";
 
 export function generateTypeScript(plan: Plan): string {
   const { model, clientName, ops } = plan;
@@ -283,7 +283,7 @@ function opMethod(op: PlannedOp, plan: Plan): string[] {
     const r = ep.rpc;
     const input = op.body ? "input" : "undefined";
     const tail = `options, ${origin ?? "undefined"}, ${opName}`;
-    const meta = r.superjsonMeta && Object.keys(r.superjsonMeta).length ? literal(r.superjsonMeta) : "undefined";
+    const meta = op.superjsonMeta ? literal(op.superjsonMeta) : "undefined";
     lines.push(
       r.kind === "jsonrpc"
         ? `    return this.jsonRpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${input}, ${tail}${jsonRpcTail(r, op.queryParams.length ? query : undefined)});`

@@ -501,6 +501,61 @@ function keyRoutes(api: Api, r: Rng, onlyInKeys: Set<string>, propertyNames: Set
   return routes;
 }
 
+/** People behind a sigil, a namespace or a prefix that property names use too. */
+const PREFIXED_STYLES: ((name: string) => string)[] = [
+  (n) => `$${n}`,
+  (n) => `xs:${n}`,
+  (n) => `@${n}`,
+  (n) => `image/${n}`,
+  (n) => `user.${n}`,
+  (n) => `feature.${n}`,
+  (n) => `spring.${n}.url`,
+];
+
+/** A made-up property word ("felosi"): no consonant of a handle, so that neither is ever found in the other. */
+const madeUpWord = (r: Rng): string => Array.from({ length: 3 }, () => r.chars(1, "flrstw") + r.chars(1, "aeiou")).join("");
+
+/** Names that a specification defines. */
+const STANDARD = [
+  ["$ref", "$id"],
+  ["$schema", "$defs", "$comment"],
+  ["xs:string", "xs:int", "xs:dateTime"],
+  ["xsd:element", "xsd:complexType"],
+  ["@context", "@vocab"],
+  ["video/mp4", "font/woff2", "application/x-amz-json-1.1"],
+];
+
+/**
+ * The hard cases of keyRoutes: people that share a prefix, names a specification defines, and names made of made-up
+ * words, which are known only because another record of the API has them as plain property names.
+ */
+function namespaceRoutes(api: Api, r: Rng, onlyInKeys: Set<string>, propertyNames: Set<string>): Route[] {
+  const base = (name: string, body: Json, r2: Rng): Call => ({ route: `GET names ${name}`, method: "GET", origin: api.host, path: [...api.base, seg("names"), seg(name)], trailingSlash: api.slash, query: [], authed: true, callHeaders: {}, primary: true, ...answerJson(api, r2, body) });
+  const values: ((r2: Rng) => Json)[] = [(r2) => ({ wins: r2.int(1, 90) }), (r2) => r2.int(1, 90), (r2) => r2.pick(["gold", "silver"]), (r2) => r2.chance(0.5)];
+  const routes: Route[] = [];
+  const record = (path: string, names: string[]) => {
+    const value = r.pick(values);
+    for (const n of names) propertyNames.add(n);
+    routes.push((r2) => base(path, Object.fromEntries(names.map((n) => [n, value(r2)])), r2));
+  };
+  if (r.chance(0.5)) {
+    const style = r.pick(PREFIXED_STYLES);
+    const value = r.pick(values);
+    routes.push((r2) => {
+      const people = Array.from({ length: r2.int(2, 4) }, () => handle(r2));
+      for (const p of people) onlyInKeys.add(p);
+      return base("players", Object.fromEntries(people.map((p) => [style(p), value(r2)])), r2);
+    });
+  }
+  if (r.chance(0.3)) record("standard", r.pick(STANDARD));
+  if (r.chance(0.3)) {
+    const [space, part] = [madeUpWord(r), madeUpWord(r)];
+    routes.push((r2) => base("about", { [space]: "x", [part]: r2.int(1, 9), ready: true }, r2));
+    record("spaces", r.pick([[`${space}.weight`, `${space}.height`], [`${space}.${part}`, `${space}.size`], [`page.${part}`, "page.size"]]));
+  }
+  return routes;
+}
+
 function sessionRoutes(api: Api): Route[] {
   const { r } = api;
   const user = person(r);
@@ -996,13 +1051,16 @@ export function buildCapture(seed: number): Capture {
   const onlyInKeys = new Set<string>();
   const propertyNames = new Set<string>();
   const rk = rng(seed + 1_000_000_007);
-  for (const route of keyRoutes(api, rk, onlyInKeys, propertyNames)) {
-    for (let n = rk.pick([1, 1, 2, 3]); n > 0; n--) {
-      const c = route(rk);
-      recorded.push({ entry: all.length, calls: [c], batch: false });
-      all.push({ json: harEntry(c, urlOf(c), undefined, c.response), calls: [c], batch: false });
+  const rn = rng(seed + 2_000_000_011);
+  for (const [r3, extra] of [[rk, keyRoutes(api, rk, onlyInKeys, propertyNames)], [rn, namespaceRoutes(api, rn, onlyInKeys, propertyNames)]] as const) {
+    for (const route of extra) {
+      for (let n = r3.pick([1, 1, 2, 3]); n > 0; n--) {
+        const c = route(r3);
+        recorded.push({ entry: all.length, calls: [c], batch: false });
+        all.push({ json: harEntry(c, urlOf(c), undefined, c.response), calls: [c], batch: false });
+      }
+      fresh.push(route(r3));
     }
-    fresh.push(route(rk));
   }
   const har = JSON.stringify({ log: { version: "1.2", creator: { name: "WebInspector", version: "537.36" }, entries: all.map((e) => e.json) } });
   return { seed, har, recorded, fresh, noise: noiseAt, auth, appHeaders, userHeaders, trustedOrigins, host, data, onlyInKeys, propertyNames };

@@ -5,7 +5,7 @@
  * engine (examples in OpenAPI, text handed to an LLM, the chat prompt) goes
  * through these functions first.
  */
-import { compoundDataKeys, isCompoundKey, mapDataParts, valueForm } from "./keys.js";
+import { compoundDataKeys, isCompoundKey, isStandardName, mapDataParts, valueForm } from "./keys.js";
 import { replaceEmails, stripUrlQueries, withoutQueryOrHash } from "./linear.js";
 import { setOwn, words } from "./words.js";
 
@@ -393,7 +393,7 @@ export function isDataKey(k: string): boolean {
   // Digits and letters of any script ("דוד-12", "李娜12"); a letter without case counts twice, as in dataLength.
   const len = k.length + (k.match(/\p{Lo}/gu) ?? []).length;
   // Any punctuation between them (`photo#2.png`, `plan+7/a`), but not a form's list position (`items[0]`, `lines[12][qty]`).
-  return len >= 5 && /\p{Nd}/u.test(k) && /\p{L}/u.test(k) && !PROPERTYISH.test(k) && !FORM_PATH.test(k);
+  return len >= 5 && /\p{Nd}/u.test(k) && /\p{L}/u.test(k) && !PROPERTYISH.test(k) && !FORM_PATH.test(k) && !isStandardName(k);
 }
 
 // --- Scrubbing: realistic but fake data for mocks and examples ----------------

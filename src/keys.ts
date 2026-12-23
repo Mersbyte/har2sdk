@@ -68,6 +68,30 @@ const NAMING_WORDS = new Set(
   ).split(/\s+/),
 );
 
+/**
+ * Compound names a specification defines, whole: a dictionary's keys can share the sigil or prefix (`$okilic`,
+ * `xs:okilic`), but not the name.
+ */
+const STANDARD_NAMES = new Set([
+  // JSON Schema (all drafts), JSON-LD 1.1
+  ..."schema id ref anchor dynamicRef dynamicAnchor recursiveRef recursiveAnchor defs comment vocabulary".split(" ").map((w) => "$" + w),
+  ..."base container context direction graph id import included index json language list nest none prefix propagate protected reverse set type value version vocab".split(" ").map((w) => "@" + w),
+  // XML Schema: built-in types, elements and facets, under its two usual prefixes
+  ...(
+    "anyType anySimpleType anyAtomicType anyURI base64Binary boolean byte date dateTime dateTimeStamp dayTimeDuration decimal double duration ENTITIES ENTITY error float gDay gMonth gMonthDay gYear gYearMonth hexBinary ID IDREF IDREFS int integer language long Name NCName negativeInteger NMTOKEN NMTOKENS nonNegativeInteger nonPositiveInteger normalizedString NOTATION positiveInteger QName short string time token unsignedByte unsignedInt unsignedLong unsignedShort yearMonthDuration " +
+    "all alternative annotation any anyAttribute appinfo assert assertion attribute attributeGroup choice complexContent complexType defaultOpenContent documentation element enumeration explicitTimezone extension field fractionDigits group import include key keyref length list maxExclusive maxInclusive maxLength minExclusive minInclusive minLength notation openContent override pattern redefine restriction schema selector sequence simpleContent simpleType totalDigits union unique whiteSpace"
+  )
+    .split(" ")
+    .flatMap((w) => ["xs:" + w, "xsd:" + w]),
+  // Registered media types with a digit, which would otherwise read as ids
+  ..."application/mp4 application/x-7z-compressed application/x-bzip2 application/x-amz-json-1.0 application/x-amz-json-1.1 audio/3gpp audio/3gpp2 audio/ac3 audio/eac3 audio/mp3 audio/mp4 font/woff2 image/jp2 video/3gpp video/3gpp2 video/AV1 video/H264 video/H265 video/mp2t video/mp4 video/VP8 video/VP9".split(" "),
+]);
+
+/** Is a key, as a whole, a name that a specification defines (`$ref`, `xs:int`, `video/mp4`)? */
+export function isStandardName(key: string): boolean {
+  return STANDARD_NAMES.has(key);
+}
+
 /** `application/vnd.acme.order+json`, `application/x-ndjson`: a media type whose subtype is a vendor's or unregistered. */
 const VENDOR_MEDIA_TYPE = /^(application|audio|font|image|message|model|multipart|text|video)\/(vnd\.|x-)[\w.+-]+$/i;
 
@@ -92,7 +116,7 @@ function isNaming(part: string, known?: KnownWord): boolean {
  * beside a name is a position (`items[0]`); a longer one is an id, and numbers alone name nothing (`05|32`).
  */
 export function namesThings(key: string, known?: KnownWord): boolean {
-  if (VENDOR_MEDIA_TYPE.test(key)) return true;
+  if (isStandardName(key) || VENDOR_MEDIA_TYPE.test(key)) return true;
   const parts = key.split(JOINT).filter(Boolean);
   const names = parts.filter((p) => !POSITION.test(p));
   return names.length > 0 && names.every((p) => isNaming(p, known));
@@ -105,6 +129,7 @@ function namesNothing(key: string, known?: KnownWord): boolean {
 
 /** Rewrite the parts of a dictionary's key that are data; names, short numbers beside them and the joints stay. */
 export function mapDataParts(key: string, fake: (part: string) => string, known?: KnownWord): string {
+  if (isStandardName(key)) return key;
   const numbers = !key.split(JOINT).some((p) => p && !/^\p{Nd}+$/u.test(p));
   return key.replace(/[\p{L}\p{M}\p{Nd}_\-\s'’]+/gu, (p) => ((POSITION.test(p) && !numbers) || (!/^\p{Nd}+$/u.test(p) && isNaming(p, known)) ? p : fake(p)));
 }
