@@ -80,9 +80,9 @@ export function observe(shape: Shape, value: unknown, opts: ObserveOptions = {})
 
 /** Observe a value that arrived as text (query string, path segment, form field). */
 export function observeText(shape: Shape, value: string, opts: ObserveOptions = {}): Shape {
-  // ≤ 15 digits: larger ids (tweet ids, snowflakes) would lose precision as numbers.
-  if (/^-?(0|[1-9]\d{0,14})$/.test(value)) return observe(shape, Number(value), opts);
-  if (/^-?\d+\.\d+$/.test(value) && value.length < 18) return observe(shape, Number(value), opts);
+  // A number only when it turns into exactly this text again: `amount=2.50`, `version=1.0`, `-0` and `007` are text,
+  // since the client would send `2.5`, `1`, `0` and `7`. At most 15 digits: larger ids lose precision as numbers.
+  if (/^-?\d{1,15}(\.\d+)?$/.test(value) && value.length < 18 && String(Number(value)) === value) return observe(shape, Number(value), opts);
   if (value === "true" || value === "false") return observe(shape, value === "true", opts);
   return observe(shape, value, opts);
 }

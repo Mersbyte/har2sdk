@@ -22,11 +22,6 @@ const INDEXED = /"[^"[\]]+\[\d+\]"/;
 
 export const KNOWN: KnownBug[] = [
   {
-    id: "RT-01",
-    title: "decimals such as `2.50` in a query or form are typed `number`, which sends `2.5`",
-    match: (m) => m.kind === "types of arguments" && /TS2322 Type '(string|\(string \| number\)\[\]|string\[\])' is not assignable to type '(number|number\[\]|number \| boolean( \| undefined)?)'/.test(m.detail),
-  },
-  {
     id: "RT-02",
     title: "query parameters named `items[0]` are dropped",
     match: (m) => m.kind === "request query" && INDEXED.test(sides(m)[0]) && !INDEXED.test(sides(m)[1]),

@@ -114,3 +114,22 @@ describe("RT-03 JSON the app sent as text/plain", () => {
     expect(Object.keys(JSON.parse(r.files["openapi.json"]!).paths["/api/notes"].post.requestBody.content)).toEqual(["text/plain;charset=UTF-8"]);
   });
 });
+
+describe("RT-01 text that a number would change", () => {
+  it("`2.50`, `1.0`, `-0` and long decimals are typed string and sent as given", async () => {
+    for (const text of ["2.50", "1.0", "-0", "0.10", "00.5", "123456789012345.67"]) {
+      const r = gen([entry({ url: `${B}/api/items?amount=${text}`, resBody: [] })]);
+      const { client, sent } = await load(r);
+      expect(r.files["client.ts"], text).toMatch(/amount\??: string\b/);
+      await client.listItems({ amount: text });
+      expect(new URL(sent[0]!.url).searchParams.get("amount")).toBe(text);
+    }
+  });
+  it("numbers that survive stay numbers", () => {
+    for (const text of ["2.5", "10", "-3", "0", "0.125"]) expect(gen([entry({ url: `${B}/api/items?amount=${text}`, resBody: [] })]).files["client.ts"], text).toMatch(/amount\??: number\b/);
+  });
+  it("a form field too", () => {
+    const r = gen([entry({ method: "POST", url: `${B}/api/payments`, reqMime: "application/x-www-form-urlencoded", reqBody: "amount=2.50&count=2", resBody: {} })]);
+    expect(r.files["client.ts"]).toMatch(/amount: string;\s+count: number;/);
+  });
+});
