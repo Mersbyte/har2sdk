@@ -189,3 +189,18 @@ describe("RT-11 a custom method after an id that doesn't look like one", () => {
     expect(r.files["client.ts"]).not.toContain("okilic");
   });
 });
+
+describe("RT-08 the client's own words as recorded values", () => {
+  const basic = { authorization: "Basic " + Buffer.from("robot:swordfish-22-x").toString("base64") };
+  it("`username` and `password` from the basicAuth option aren't leaks", () => {
+    expect(gen([entry({ url: `${B}/api/fields?user=password`, reqHeaders: basic, resBody: [] })]).leaks).toEqual([]);
+    // A query parameter named with a space is data; written as an identifier it is `username`.
+    expect(gen([entry({ url: `${B}/api/fields?page=1&user%20name=x`, reqHeaders: basic, resBody: [] })]).leaks).toEqual([]);
+  });
+  it("any other recorded value is still reported, and so is this one where the client has no such option", () => {
+    const leaks = (value: string, reqHeaders: Record<string, string>) =>
+      generateFromHar(har([entry({ url: `${B}/api/fields?user=${value}`, reqHeaders, resBody: [] })]), { annotations: { endpoints: { "GET /api/fields": { description: `Fields of ${value}.` } } } }).leaks;
+    expect(leaks("okilic", basic).length).toBeGreaterThan(0);
+    expect(leaks("password", {}).length).toBeGreaterThan(0);
+  });
+});
