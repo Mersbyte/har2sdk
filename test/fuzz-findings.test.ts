@@ -39,3 +39,18 @@ describe("RT-05 basicAuth outside Latin-1", () => {
     }
   });
 });
+
+describe("RT-04 JSON-RPC notifications", () => {
+  const rpc = (method: string, id?: number) =>
+    entry({ method: "POST", url: `${B}/rpc`, reqBody: { jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, params: { room: "main" } }, ...(id === undefined ? { status: 204 } : { resBody: { jsonrpc: "2.0", id, result: {} } }) });
+  it("are sent without an id; other calls keep theirs", async () => {
+    const { client, sent } = await load(gen([rpc("typing.start"), rpc("room.join", 1), rpc("room.sync"), rpc("room.sync", 2)]));
+    await client.typingStart({ room: "ops" });
+    expect(JSON.parse(sent[0]!.body)).toEqual({ jsonrpc: "2.0", method: "typing.start", params: { room: "ops" } });
+    await client.roomJoin({ room: "ops" });
+    expect(JSON.parse(sent[1]!.body)).toHaveProperty("id");
+    // Recorded both ways: the caller may need the answer.
+    await client.roomSync({ room: "ops" });
+    expect(JSON.parse(sent[2]!.body)).toHaveProperty("id");
+  });
+});

@@ -5,6 +5,7 @@
 Bugs found by the round-trip fuzzer (`docs/FUZZ-PROGRESS.md`). Tests are in `test/fuzz-findings.test.ts`. `test/fixtures/demo-snapshot.json` is unchanged.
 
 - `basicAuth` with a character outside Latin-1 (`şifre`) threw `InvalidCharacterError` before any request. The pair is now encoded as UTF-8 (RFC 7617). (RT-05)
+- JSON-RPC notifications were sent with an `id`, so the server took them for calls. A method only ever recorded without an `id` is now sent without one. (RT-04)
 
 ## 0.7.0
 

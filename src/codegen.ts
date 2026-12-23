@@ -3,6 +3,7 @@
  * runtime dependencies (uses the global `fetch`, Node 20+ or any browser).
  */
 import type { Plan, PlannedOp, PlannedParam } from "./plan.js";
+import type { Endpoint } from "./model.js";
 import { printTs, printTsInterface, type TypeNode } from "./types.js";
 import { propertyKey } from "./words.js";
 
@@ -285,7 +286,7 @@ function opMethod(op: PlannedOp, plan: Plan): string[] {
     const meta = r.superjsonMeta && Object.keys(r.superjsonMeta).length ? literal(r.superjsonMeta) : "undefined";
     lines.push(
       r.kind === "jsonrpc"
-        ? `    return this.jsonRpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${input}, ${tail}${op.queryParams.length ? `, ${r.version === "1.0"}, ${query}` : r.version === "1.0" ? ", true" : ""});`
+        ? `    return this.jsonRpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${input}, ${tail}${jsonRpcTail(r, op.queryParams.length ? query : undefined)});`
         : `    return this.trpc<${ret}>(${pathExpr(op)}, ${JSON.stringify(r.procedure)}, ${r.viaGet}, ${r.superjson}, ${input}, ${tail}, ${meta}${op.queryParams.length ? `, ${query}` : ""});`,
     );
   } else {
@@ -306,6 +307,14 @@ function opMethod(op: PlannedOp, plan: Plan): string[] {
   }
   lines.push(`  }`);
   return lines;
+}
+
+/** The arguments of `jsonRpc` after the common ones, without trailing defaults. */
+function jsonRpcTail(r: NonNullable<Endpoint["rpc"]>, query: string | undefined): string {
+  const args = [String(r.version === "1.0"), query ?? "undefined", String(!!r.notification)];
+  const defaults = ["false", "undefined", "false"];
+  while (args.length && args[args.length - 1] === defaults[args.length - 1]) args.pop();
+  return args.map((a) => ", " + a).join("");
 }
 
 function isOptionalObject(t: TypeNode, plan: Plan): boolean {
@@ -568,8 +577,9 @@ function jsonRpcMethod(): string[] {
   return [
     `  private rpcId = 0;`,
     ``,
-    `  private async jsonRpc<T>(path: string, method: string, params: unknown, options?: RequestOptions, origin?: string, operation?: string, v1 = false, query?: Record<string, QueryValue>): Promise<T> {`,
-    `    const id = ++this.rpcId;`,
+    `  private async jsonRpc<T>(path: string, method: string, params: unknown, options?: RequestOptions, origin?: string, operation?: string, v1 = false, query?: Record<string, QueryValue>, notification = false): Promise<T> {`,
+    `    // A notification has no id: the server doesn't answer it. (JSON leaves an undefined id out.)`,
+    `    const id = notification ? undefined : ++this.rpcId;`,
     `    // JSON-RPC 1.0 has no version field and always sends params.`,
     `    const body = v1 ? { method, params: params ?? [], id } : params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };`,
     `    const res = await this.request<{ result?: T; error?: { code?: number; message?: string; data?: unknown } | null }>("POST", path, { query, body, origin, options, operation });`,

@@ -27,7 +27,7 @@ Seeds are the first of 1000 that show the bug. Status: open until the pull reque
 | RT-01 | `amount=2.50` or `version=1.0` in a query or form is typed `number`; the client sends `2.5`, `1` | 275 | 2, 4, 8 | open |
 | RT-02 | Query parameters named `items[0]` are dropped | 203 | 24, 28, 41 | open |
 | RT-03 | JSON the app sent as `text/plain` is sent as `application/json` | 151 | 10, 22, 27 | open |
-| RT-04 | JSON-RPC notifications are sent with an `id` | 81 | 3, 35, 39 | open |
+| RT-04 | JSON-RPC notifications are sent with an `id` | 81 | 3, 35, 39 | fixed |
 | RT-05 | `basicAuth` with a character outside Latin-1 throws before any request | 29 | 6, 23, 132 | fixed |
 | RT-06 | Calls to other origins hide the API's constant headers (`x-app-version`), which are then not sent | 38 | 30, 59, 87 | open |
 | RT-07 | An app that serves many GraphQL or RPC operations at one URL can get another origin as `baseUrl`: its own calls lose their credentials | 1 | 861 (and 3894) | open |

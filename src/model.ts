@@ -87,6 +87,8 @@ export interface RpcInfo {
   superjsonMeta?: Record<string, unknown>;
   /** JSON-RPC protocol version ("1.0" has no `jsonrpc` field). */
   version?: "1.0" | "2.0";
+  /** JSON-RPC 2.0 calls always sent without an `id`: notifications, which the server doesn't answer. */
+  notification?: boolean;
   errorsSeen: number;
 }
 
@@ -380,6 +382,7 @@ function jsonRpcUnits(ex: Exchange): Unit[] | undefined {
         viaGet: false,
         superjson: false,
         version: v1 ? ("1.0" as const) : ("2.0" as const),
+        notification: c.id === undefined,
         input: c.params,
         output: hasOutput ? (r as Record<string, unknown>).result : undefined,
         hasOutput,
@@ -895,7 +898,7 @@ function newAccumulator(id: string, ex: Exchange, tokens: Token[], path: string,
         }
       : undefined,
     rpc: rpc
-      ? { kind: rpc.kind, procedure: rpc.procedure, viaGet: rpc.viaGet, superjson: rpc.superjson, ...(rpc.version ? { version: rpc.version } : {}), errorsSeen: 0 }
+      ? { kind: rpc.kind, procedure: rpc.procedure, viaGet: rpc.viaGet, superjson: rpc.superjson, ...(rpc.version ? { version: rpc.version } : {}), ...(rpc.notification ? { notification: true } : {}), errorsSeen: 0 }
       : undefined,
     samples: [],
     droppedQueryNames: 0,
@@ -938,6 +941,7 @@ function addSample(a: Accumulator, ex: Exchange, pathValues: Record<string, stri
       body.count++;
       a.bodies.set("json", body);
     }
+    if (!unit.rpc.notification) delete a.rpc!.notification;
     if (unit.rpc.superjson) a.rpc!.superjson = true;
     if (unit.rpc.superjsonMeta) a.rpc!.superjsonMeta = { ...(a.rpc!.superjsonMeta ?? {}), ...unit.rpc.superjsonMeta };
   }
